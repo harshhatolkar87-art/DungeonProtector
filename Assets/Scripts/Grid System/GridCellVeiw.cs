@@ -9,21 +9,28 @@ namespace GridSystem
     /// </summary>
     public class GridCellView : MonoBehaviour
     {
-        public int GridX { get; private set; }
-        public int GridZ { get; private set; }
-        public int Elevation { get; private set; }
-        public GridLayerType LayerType { get; private set; }
-        public float CellSize { get; private set; }
-        public GridManager OwnerGrid { get; private set; }
+        [SerializeField] private int gridX;
+        [SerializeField] private int gridZ;
+        [SerializeField] private int elevation;
+        [SerializeField] private GridLayerType layerType;
+        [SerializeField] private float cellSize;
+        [SerializeField] private GridManager ownerGrid;
+
+        public int GridX => gridX;
+        public int GridZ => gridZ;
+        public int Elevation => elevation;
+        public GridLayerType LayerType => layerType;
+        public float CellSize => cellSize;
+        public GridManager OwnerGrid => ownerGrid;
 
         public void Initialize(int x, int z, GridLayerType type, int elevation, float cellSize, GridManager ownerGrid)
         {
-            GridX = x;
-            GridZ = z;
-            LayerType = type;
-            Elevation = elevation;
-            CellSize = cellSize;
-            OwnerGrid = ownerGrid;
+            gridX = x;
+            gridZ = z;
+            layerType = type;
+            this.elevation = elevation;
+            this.cellSize = cellSize;
+            this.ownerGrid = ownerGrid;
         }
 
         private Renderer[] cachedRenderers;

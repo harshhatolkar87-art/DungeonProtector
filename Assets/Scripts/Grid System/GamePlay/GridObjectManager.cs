@@ -22,6 +22,10 @@ namespace GridSystem
         public LayerMask gridLayerMask = ~0;
         public float maxRayDistance = 500f;
 
+        [Header("Debug")]
+        [Tooltip("Logs exactly why a placement or raycast failed. Turn this on while troubleshooting, off once things work.")]
+        public bool debugLogging = true;
+
         [SerializeField, HideInInspector]
         private List<PlacedObjectData> placedList = new List<PlacedObjectData>();
 
@@ -63,19 +67,43 @@ namespace GridSystem
         /// </summary>
         public bool TryPlaceObject(GridManager grid, int x, int z, GridObjectDefinition definition)
         {
-            if (grid == null || definition == null || definition.prefab == null)
+            if (grid == null)
+            {
+                if (debugLogging) Debug.LogWarning("[GridObjectManager] Placement failed: grid is null.");
                 return false;
+            }
+
+            if (definition == null)
+            {
+                if (debugLogging) Debug.LogWarning("[GridObjectManager] Placement failed: definition is null (nothing selected/assigned?).");
+                return false;
+            }
+
+            if (definition.prefab == null)
+            {
+                if (debugLogging) Debug.LogWarning($"[GridObjectManager] Placement failed: '{definition.name}' has no Prefab assigned.");
+                return false;
+            }
 
             if (!grid.IsInsideGrid(x, z))
+            {
+                if (debugLogging) Debug.LogWarning($"[GridObjectManager] Placement failed: ({x},{z}) is outside grid '{grid.name}' (width {grid.width}, height {grid.height}).");
                 return false;
+            }
 
             var terrainCell = grid.GetCell(x, z);
             if (terrainCell == null)
+            {
+                if (debugLogging) Debug.LogWarning($"[GridObjectManager] Placement failed: no terrain cell data at ({x},{z}) on '{grid.name}'. Did you click 'Generate Grid' on this GridManager?");
                 return false;
+            }
 
             var existing = GetObjectAt(grid, x, z);
             if (existing != null && (existing.definition == null || existing.definition.blocksCellForOtherObjects))
+            {
+                if (debugLogging) Debug.LogWarning($"[GridObjectManager] Placement failed: ({x},{z}) on '{grid.name}' is already occupied by '{existing.definition?.name}'.");
                 return false;
+            }
 
             Vector3 worldPos = grid.GetWorldPosition(x, z, terrainCell.elevation) + Vector3.up * definition.heightOffset;
 
@@ -89,6 +117,8 @@ namespace GridSystem
             var placed = new PlacedObjectData { grid = grid, x = x, z = z, definition = definition, instance = instance };
             placedList.Add(placed);
             placedLookup[(grid, new Vector2Int(x, z))] = placed;
+
+            if (debugLogging) Debug.Log($"[GridObjectManager] Placed '{definition.name}' at ({x},{z}) on '{grid.name}'.");
 
             if (definition.autoRemoveAfterSeconds > 0f)
                 StartCoroutine(AutoRemoveAfterDelay(grid, x, z, definition.autoRemoveAfterSeconds));
@@ -129,16 +159,31 @@ namespace GridSystem
             z = 0;
 
             if (!Physics.Raycast(ray, out RaycastHit hit, maxRayDistance, gridLayerMask))
+            {
+                if (debugLogging) Debug.LogWarning("[GridObjectManager] Raycast hit nothing. Check: does the tile prefab have a Collider? Is 'Auto Add Collider' enabled on GridManager? Is the tile on a layer excluded by Grid Layer Mask?");
                 return false;
+            }
 
             var view = hit.collider.GetComponentInParent<GridCellView>();
-            if (view == null || view.OwnerGrid == null)
+            if (view == null)
+            {
+                if (debugLogging) Debug.LogWarning($"[GridObjectManager] Raycast hit '{hit.collider.name}' but it has no GridCellView anywhere on it or its parents - this collider isn't one of your grid's cells.");
                 return false;
+            }
+
+            if (view.OwnerGrid == null)
+            {
+                if (debugLogging) Debug.LogWarning($"[GridObjectManager] Raycast hit '{hit.collider.name}' which has a GridCellView, but its OwnerGrid is null. Try Clear Grid + Generate Grid again on that GridManager.");
+                return false;
+            }
 
             // If a grids list was assigned, only accept hits on one of those grids -
             // leave it empty to allow any GridManager found in the scene.
             if (grids != null && grids.Length > 0 && System.Array.IndexOf(grids, view.OwnerGrid) < 0)
+            {
+                if (debugLogging) Debug.LogWarning($"[GridObjectManager] Raycast hit grid '{view.OwnerGrid.name}', but it isn't in this GridObjectManager's Grids array - add it there, or clear the array to accept any grid.");
                 return false;
+            }
 
             hitGrid = view.OwnerGrid;
             x = view.GridX;

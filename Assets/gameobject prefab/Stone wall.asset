@@ -12,10 +12,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 49215130931ae6f6a9be04765c109803, type: 3}
   m_Name: Stone wall
   m_EditorClassIdentifier: Assembly-CSharp::GridSystem.WallDefinition
-  displayName: 
+  displayName: wall
   icon: {fileID: 0}
-  prefab: {fileID: 0}
-  heightOffset: 0
+  prefab: {fileID: 2037047490479495882, guid: 1fda6b72bb8cc3100938a59fcffac5ef, type: 3}
+  heightOffset: 1
   blocksCellForOtherObjects: 1
   autoRemoveAfterSeconds: 0
   maxHealth: 100

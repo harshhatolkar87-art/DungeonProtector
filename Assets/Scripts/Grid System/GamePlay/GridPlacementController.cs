@@ -32,6 +32,12 @@ namespace GridSystem
         private void Awake()
         {
             if (gameCamera == null) gameCamera = Camera.main;
+
+            if (objectManager == null)
+                Debug.LogWarning("[GridPlacementController] 'Object Manager' isn't assigned - placement input will be ignored.", this);
+
+            if (gameCamera == null)
+                Debug.LogWarning("[GridPlacementController] No camera assigned and no Camera.main found (is a camera tagged 'MainCamera' in the scene?) - placement input will be ignored.", this);
         }
 
         private void Update()
@@ -42,10 +48,17 @@ namespace GridSystem
 
         private void HandleSelectionInput()
         {
-            if (Input.GetKeyDown(KeyCode.Alpha1)) selectedDefinition = wallDefinition;
-            if (Input.GetKeyDown(KeyCode.Alpha2)) selectedDefinition = trapDefinition;
-            if (Input.GetKeyDown(KeyCode.Alpha3)) selectedDefinition = spellDefinition;
-            if (Input.GetKeyDown(KeyCode.Alpha4)) selectedDefinition = heroDefinition;
+            if (Input.GetKeyDown(KeyCode.Alpha1)) SelectDefinition(wallDefinition, "Wall");
+            if (Input.GetKeyDown(KeyCode.Alpha2)) SelectDefinition(trapDefinition, "Trap");
+            if (Input.GetKeyDown(KeyCode.Alpha3)) SelectDefinition(spellDefinition, "Spell");
+            if (Input.GetKeyDown(KeyCode.Alpha4)) SelectDefinition(heroDefinition, "Hero");
+        }
+
+        private void SelectDefinition(GridObjectDefinition definition, string label)
+        {
+            selectedDefinition = definition;
+            if (definition == null)
+                Debug.LogWarning($"[GridPlacementController] Selected {label}, but its Definition field isn't assigned in the inspector - nothing will place.", this);
         }
 
         private void HandlePlacementInput()
@@ -55,12 +68,19 @@ namespace GridSystem
 
             // Left click: place the currently selected object on the hovered cell,
             // on whichever grid the cursor happens to be over.
-            if (selectedDefinition != null && Input.GetMouseButtonDown(0))
+            if (Input.GetMouseButtonDown(0))
             {
-                Ray ray = gameCamera.ScreenPointToRay(Input.mousePosition);
-                if (objectManager.TryGetCellUnderRay(ray, out GridManager hitGrid, out int x, out int z))
+                if (selectedDefinition == null)
                 {
-                    objectManager.TryPlaceObject(hitGrid, x, z, selectedDefinition);
+                    Debug.LogWarning("[GridPlacementController] Left-clicked, but nothing is selected yet - press 1/2/3/4 first to pick Wall/Trap/Spell/Hero.");
+                }
+                else
+                {
+                    Ray ray = gameCamera.ScreenPointToRay(Input.mousePosition);
+                    if (objectManager.TryGetCellUnderRay(ray, out GridManager hitGrid, out int x, out int z))
+                    {
+                        objectManager.TryPlaceObject(hitGrid, x, z, selectedDefinition);
+                    }
                 }
             }
 

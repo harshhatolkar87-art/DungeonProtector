@@ -10,17 +10,22 @@ namespace GridSystem
     /// </summary>
     public class GridObjectView : MonoBehaviour
     {
-        public GridManager OwnerGrid { get; private set; }
-        public int GridX { get; private set; }
-        public int GridZ { get; private set; }
-        public GridObjectDefinition Definition { get; private set; }
+        [SerializeField] private GridManager ownerGrid;
+        [SerializeField] private int gridX;
+        [SerializeField] private int gridZ;
+        [SerializeField] private GridObjectDefinition definition;
+
+        public GridManager OwnerGrid => ownerGrid;
+        public int GridX => gridX;
+        public int GridZ => gridZ;
+        public GridObjectDefinition Definition => definition;
 
         public void Initialize(GridManager ownerGrid, int x, int z, GridObjectDefinition definition)
         {
-            OwnerGrid = ownerGrid;
-            GridX = x;
-            GridZ = z;
-            Definition = definition;
+            this.ownerGrid = ownerGrid;
+            gridX = x;
+            gridZ = z;
+            this.definition = definition;
         }
     }
 }
