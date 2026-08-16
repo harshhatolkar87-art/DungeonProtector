@@ -231,7 +231,7 @@ namespace GridSystem
 
             var view = instance.GetComponent<GridCellView>();
             if (view == null) view = instance.AddComponent<GridCellView>();
-            view.Initialize(cellData.x, cellData.z, cellData.layerType, cellData.elevation, cellSize);
+            view.Initialize(cellData.x, cellData.z, cellData.layerType, cellData.elevation, cellSize, this);
             EnsureCollider(instance);
 
             cellData.instance = instance;

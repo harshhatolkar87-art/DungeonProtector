@@ -6,18 +6,26 @@ namespace GridSystem
 {
     /// <summary>
     /// Handles placing and removing gameplay objects (walls, traps, spells, heroes)
-    /// on top of a GridManager's cells at runtime. Put this on a GameObject in your
-    /// scene alongside your GridManager and assign it in the inspector.
+    /// on top of grid cells at runtime. Supports multiple GridManager instances at
+    /// once (e.g. separate chunks/rooms/battle maps in the same scene) - every
+    /// placement/lookup is keyed by (grid, x, z), not just (x, z), since coordinates
+    /// alone are ambiguous once more than one grid exists.
     /// </summary>
     public class GridObjectManager : MonoBehaviour
     {
-        [Tooltip("The GridManager this object manager places things on top of.")]
-        public GridManager grid;
+        [Header("Grids")]
+        [Tooltip("Every GridManager objects can be placed on. Add one entry per grid/chunk in your scene.")]
+        public GridManager[] grids;
+
+        [Header("Cursor Raycast")]
+        [Tooltip("Only colliders on these layers count as grid cells. Leave as Everything if your tiles aren't on a dedicated layer.")]
+        public LayerMask gridLayerMask = ~0;
+        public float maxRayDistance = 500f;
 
         [SerializeField, HideInInspector]
         private List<PlacedObjectData> placedList = new List<PlacedObjectData>();
 
-        private Dictionary<Vector2Int, PlacedObjectData> placedLookup;
+        private Dictionary<(GridManager, Vector2Int), PlacedObjectData> placedLookup;
 
         public IReadOnlyList<PlacedObjectData> PlacedObjects => placedList;
 
@@ -28,30 +36,32 @@ namespace GridSystem
 
         private void RebuildLookup()
         {
-            placedLookup = new Dictionary<Vector2Int, PlacedObjectData>();
+            placedLookup = new Dictionary<(GridManager, Vector2Int), PlacedObjectData>();
             foreach (var data in placedList)
             {
-                placedLookup[new Vector2Int(data.x, data.z)] = data;
+                if (data.grid == null) continue;
+                placedLookup[(data.grid, new Vector2Int(data.x, data.z))] = data;
             }
         }
 
-        public bool IsCellOccupied(int x, int z)
+        public bool IsCellOccupied(GridManager grid, int x, int z)
         {
-            return GetObjectAt(x, z) != null;
+            return GetObjectAt(grid, x, z) != null;
         }
 
-        public PlacedObjectData GetObjectAt(int x, int z)
+        public PlacedObjectData GetObjectAt(GridManager grid, int x, int z)
         {
             if (placedLookup == null) RebuildLookup();
-            placedLookup.TryGetValue(new Vector2Int(x, z), out var data);
+            placedLookup.TryGetValue((grid, new Vector2Int(x, z)), out var data);
             return data;
         }
 
         /// <summary>
-        /// Attempts to place a Wall/Trap/Spell/Hero (or any GridObjectDefinition) on a cell.
-        /// Fails if the cell doesn't exist, or is already occupied by something blocking.
+        /// Attempts to place a Wall/Trap/Spell/Hero (or any GridObjectDefinition) on a
+        /// specific grid's cell. Fails if that grid/cell doesn't exist, or the cell is
+        /// already occupied by something blocking.
         /// </summary>
-        public bool TryPlaceObject(int x, int z, GridObjectDefinition definition)
+        public bool TryPlaceObject(GridManager grid, int x, int z, GridObjectDefinition definition)
         {
             if (grid == null || definition == null || definition.prefab == null)
                 return false;
@@ -63,83 +73,76 @@ namespace GridSystem
             if (terrainCell == null)
                 return false;
 
-            var existing = GetObjectAt(x, z);
+            var existing = GetObjectAt(grid, x, z);
             if (existing != null && (existing.definition == null || existing.definition.blocksCellForOtherObjects))
                 return false;
 
             Vector3 worldPos = grid.GetWorldPosition(x, z, terrainCell.elevation) + Vector3.up * definition.heightOffset;
 
             GameObject instance = Instantiate(definition.prefab, worldPos, Quaternion.identity, transform);
-            instance.name = $"{definition.ObjectType}_{x}_{z}";
+            instance.name = $"{definition.ObjectType}_{grid.name}_{x}_{z}";
 
             var view = instance.GetComponent<GridObjectView>();
             if (view == null) view = instance.AddComponent<GridObjectView>();
-            view.Initialize(x, z, definition);
+            view.Initialize(grid, x, z, definition);
 
-            var placed = new PlacedObjectData { x = x, z = z, definition = definition, instance = instance };
+            var placed = new PlacedObjectData { grid = grid, x = x, z = z, definition = definition, instance = instance };
             placedList.Add(placed);
-            placedLookup[new Vector2Int(x, z)] = placed;
+            placedLookup[(grid, new Vector2Int(x, z))] = placed;
 
             if (definition.autoRemoveAfterSeconds > 0f)
-                StartCoroutine(AutoRemoveAfterDelay(x, z, definition.autoRemoveAfterSeconds));
+                StartCoroutine(AutoRemoveAfterDelay(grid, x, z, definition.autoRemoveAfterSeconds));
 
             return true;
         }
 
-        /// <summary>Removes whatever object is on this cell, if any.</summary>
-        public bool RemoveObjectAt(int x, int z)
+        /// <summary>Removes whatever object is on this grid's cell, if any.</summary>
+        public bool RemoveObjectAt(GridManager grid, int x, int z)
         {
-            var data = GetObjectAt(x, z);
+            var data = GetObjectAt(grid, x, z);
             if (data == null) return false;
 
             if (data.instance != null) Destroy(data.instance);
 
             placedList.Remove(data);
-            placedLookup.Remove(new Vector2Int(x, z));
+            placedLookup.Remove((grid, new Vector2Int(x, z)));
             return true;
         }
 
-        private IEnumerator AutoRemoveAfterDelay(int x, int z, float seconds)
+        private IEnumerator AutoRemoveAfterDelay(GridManager grid, int x, int z, float seconds)
         {
             yield return new WaitForSeconds(seconds);
-            RemoveObjectAt(x, z);
+            RemoveObjectAt(grid, x, z);
         }
 
         /// <summary>
-        /// Finds which grid cell a world-space ray (e.g. from Camera.ScreenPointToRay
-        /// on the mouse position) is currently pointing at, by testing against the
-        /// terrain tiles' real visual bounds. Works at any elevation/camera angle and
-        /// doesn't require your terrain prefabs to have colliders.
+        /// Finds which grid + cell a world-space ray (e.g. from Camera.ScreenPointToRay on
+        /// the mouse) is currently pointing at. Uses Physics.Raycast against cell colliders
+        /// (GridManager adds these automatically via its "Auto Add Collider" setting), so it
+        /// works across as many grids as are in the scene without iterating them manually -
+        /// each cell already knows which GridManager it belongs to.
         /// </summary>
-        public bool TryGetCellUnderRay(Ray ray, out int x, out int z)
+        public bool TryGetCellUnderRay(Ray ray, out GridManager hitGrid, out int x, out int z)
         {
+            hitGrid = null;
             x = 0;
             z = 0;
 
-            if (grid == null) return false;
+            if (!Physics.Raycast(ray, out RaycastHit hit, maxRayDistance, gridLayerMask))
+                return false;
 
-            GridCellData best = null;
-            float bestDistance = float.MaxValue;
+            var view = hit.collider.GetComponentInParent<GridCellView>();
+            if (view == null || view.OwnerGrid == null)
+                return false;
 
-            foreach (var cell in grid.Cells)
-            {
-                if (cell.instance == null) continue;
+            // If a grids list was assigned, only accept hits on one of those grids -
+            // leave it empty to allow any GridManager found in the scene.
+            if (grids != null && grids.Length > 0 && System.Array.IndexOf(grids, view.OwnerGrid) < 0)
+                return false;
 
-                var view = cell.instance.GetComponent<GridCellView>();
-                if (view == null || !view.TryGetWorldBounds(out Bounds bounds))
-                    continue;
-
-                if (bounds.IntersectRay(ray, out float distance) && distance < bestDistance)
-                {
-                    bestDistance = distance;
-                    best = cell;
-                }
-            }
-
-            if (best == null) return false;
-
-            x = best.x;
-            z = best.z;
+            hitGrid = view.OwnerGrid;
+            x = view.GridX;
+            z = view.GridZ;
             return true;
         }
     }

@@ -14,14 +14,16 @@ namespace GridSystem
         public int Elevation { get; private set; }
         public GridLayerType LayerType { get; private set; }
         public float CellSize { get; private set; }
+        public GridManager OwnerGrid { get; private set; }
 
-        public void Initialize(int x, int z, GridLayerType type, int elevation, float cellSize)
+        public void Initialize(int x, int z, GridLayerType type, int elevation, float cellSize, GridManager ownerGrid)
         {
             GridX = x;
             GridZ = z;
             LayerType = type;
             Elevation = elevation;
             CellSize = cellSize;
+            OwnerGrid = ownerGrid;
         }
 
         private Renderer[] cachedRenderers;

@@ -7,7 +7,8 @@ namespace GridSystem
     /// Not required by the system - feel free to replace with your own UI/input
     /// (drag-and-drop from an inventory panel, touch input, etc). This just
     /// demonstrates the GridObjectManager API end to end so you have something
-    /// to press Play and test immediately.
+    /// to press Play and test immediately. Works automatically no matter how
+    /// many grids GridObjectManager is watching.
     ///
     /// Controls: number keys 1-4 select Wall/Trap/Spell/Hero, left-click places
     /// the selected one on the cell under the cursor, right-click removes
@@ -52,13 +53,14 @@ namespace GridSystem
             if (objectManager == null || gameCamera == null)
                 return;
 
-            // Left click: place the currently selected object on the hovered cell.
+            // Left click: place the currently selected object on the hovered cell,
+            // on whichever grid the cursor happens to be over.
             if (selectedDefinition != null && Input.GetMouseButtonDown(0))
             {
                 Ray ray = gameCamera.ScreenPointToRay(Input.mousePosition);
-                if (objectManager.TryGetCellUnderRay(ray, out int x, out int z))
+                if (objectManager.TryGetCellUnderRay(ray, out GridManager hitGrid, out int x, out int z))
                 {
-                    objectManager.TryPlaceObject(x, z, selectedDefinition);
+                    objectManager.TryPlaceObject(hitGrid, x, z, selectedDefinition);
                 }
             }
 
@@ -66,9 +68,9 @@ namespace GridSystem
             if (Input.GetMouseButtonDown(1))
             {
                 Ray ray = gameCamera.ScreenPointToRay(Input.mousePosition);
-                if (objectManager.TryGetCellUnderRay(ray, out int x, out int z))
+                if (objectManager.TryGetCellUnderRay(ray, out GridManager hitGrid, out int x, out int z))
                 {
-                    objectManager.RemoveObjectAt(x, z);
+                    objectManager.RemoveObjectAt(hitGrid, x, z);
                 }
             }
         }
