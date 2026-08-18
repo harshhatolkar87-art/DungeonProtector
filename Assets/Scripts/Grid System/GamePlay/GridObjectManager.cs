@@ -53,6 +53,44 @@ namespace GridSystem
             return GetObjectAt(grid, x, z) != null;
         }
 
+        /// <summary>All currently placed objects of a given type, across every grid (e.g. every Treasure chest).</summary>
+        public IEnumerable<PlacedObjectData> GetObjectsOfType(GridObjectType type)
+        {
+            foreach (var data in placedList)
+            {
+                if (data.definition != null && data.definition.ObjectType == type)
+                    yield return data;
+            }
+        }
+
+        /// <summary>
+        /// Finds the closest placed object of a type (e.g. a Treasure chest) to a world position,
+        /// across every grid. Useful for enemy AI: "is there a chest I can sense nearby?"
+        /// </summary>
+        /// <param name="type">Object type to search for.</param>
+        /// <param name="fromPosition">Usually the searching enemy's world position.</param>
+        /// <param name="maxDistance">Search radius. Use Mathf.Infinity to search everything regardless of distance.</param>
+        /// <param name="nearest">The closest matching object found, or null if none was within range.</param>
+        public bool TryFindNearestObjectOfType(GridObjectType type, Vector3 fromPosition, float maxDistance, out PlacedObjectData nearest)
+        {
+            nearest = null;
+            float bestDistanceSqr = maxDistance * maxDistance;
+
+            foreach (var data in GetObjectsOfType(type))
+            {
+                if (data.instance == null) continue;
+
+                float distanceSqr = (data.instance.transform.position - fromPosition).sqrMagnitude;
+                if (distanceSqr <= bestDistanceSqr)
+                {
+                    bestDistanceSqr = distanceSqr;
+                    nearest = data;
+                }
+            }
+
+            return nearest != null;
+        }
+
         public PlacedObjectData GetObjectAt(GridManager grid, int x, int z)
         {
             if (placedLookup == null) RebuildLookup();
@@ -105,7 +143,7 @@ namespace GridSystem
                 return false;
             }
 
-            Vector3 worldPos = grid.GetWorldPosition(x, z, terrainCell.elevation) + Vector3.up * definition.heightOffset;
+            Vector3 worldPos = grid.GetCellCenterWorldPosition(x, z, terrainCell.elevation) + Vector3.up * definition.heightOffset;
 
             GameObject instance = Instantiate(definition.prefab, worldPos, Quaternion.identity, transform);
             instance.name = $"{definition.ObjectType}_{grid.name}_{x}_{z}";

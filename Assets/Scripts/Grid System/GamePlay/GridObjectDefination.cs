@@ -31,5 +31,11 @@ namespace GridSystem
 
         [Tooltip("If greater than 0, this object is automatically removed this many seconds after being placed. 0 = stays until manually removed (e.g. use for temporary spell effects).")]
         public float autoRemoveAfterSeconds = 0f;
+
+        /// <summary>
+        /// Whether a placed instance of this object blocks grid pathfinding (e.g. enemy A*).
+        /// False by default - only things meant to physically obstruct movement should override this true.
+        /// </summary>
+        public virtual bool BlocksMovement => false;
     }
 }

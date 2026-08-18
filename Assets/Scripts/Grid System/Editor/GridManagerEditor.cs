@@ -151,8 +151,7 @@ namespace GridSystem.Editor
                 return;
 
             // Highlight the hovered cell at its actual (possibly raised/lowered) height.
-            Vector3 cellCenter = grid.GetWorldPosition(x, z, elevation)
-                                  + new Vector3(grid.cellSize * 0.5f, 0f, grid.cellSize * 0.5f);
+            Vector3 cellCenter = grid.GetCellCenterWorldPosition(x, z, elevation);
             Handles.color = toolMode == ToolMode.SculptHeight ? Color.cyan : Color.yellow;
             Handles.DrawWireCube(cellCenter + Vector3.up * 0.05f, new Vector3(grid.cellSize, 0.05f, grid.cellSize));
 

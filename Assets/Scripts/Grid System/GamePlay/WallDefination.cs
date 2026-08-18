@@ -14,5 +14,7 @@ namespace GridSystem
         public int maxHealth = 100;
         public bool blocksMovement = true;
         public bool blocksProjectiles = true;
+
+        public override bool BlocksMovement => blocksMovement;
     }
 }

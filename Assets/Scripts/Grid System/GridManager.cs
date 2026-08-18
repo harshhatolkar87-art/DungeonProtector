@@ -33,6 +33,10 @@ namespace GridSystem
         [Tooltip("Highest elevation level a cell is allowed to rise to.")]
         public int maxElevation = 5;
 
+        [Header("Tile Alignment")]
+        [Tooltip("Enable if your tile/object prefabs are pivoted at their CENTER (the default for Unity's Cube/Plane/Quad, and most modeling tools). Disable if your prefabs are pivoted at a corner instead. This only affects where spawned visuals are positioned within their cell - grid math and coordinates are unaffected either way.")]
+        public bool tilePivotIsCenter = true;
+
         [Header("Layer Definitions")]
         [Tooltip("One entry per GridLayerType you want to use. Assign your own prefab on each.")]
         public List<GridLayerDefinition> layerDefinitions = new List<GridLayerDefinition>();
@@ -90,6 +94,21 @@ namespace GridSystem
         {
             Vector3 flat = GetWorldPosition(x, z);
             return flat + Vector3.up * (elevation * heightStep);
+        }
+
+        /// <summary>
+        /// The position a cell's CONTENTS (tile visual, or an object placed on it) should
+        /// actually be spawned at - the middle of the cell footprint, not its corner.
+        /// GetWorldPosition() deliberately returns the corner (used for grid-line gizmos and
+        /// coordinate math); this is the one to use for anything with a center-pivoted prefab.
+        /// Respects the tilePivotIsCenter setting, so it also does the right thing for
+        /// corner-pivoted prefabs.
+        /// </summary>
+        public Vector3 GetCellCenterWorldPosition(int x, int z, int elevation)
+        {
+            Vector3 corner = GetWorldPosition(x, z, elevation);
+            if (!tilePivotIsCenter) return corner;
+            return corner + new Vector3(cellSize * 0.5f, 0f, cellSize * 0.5f);
         }
 
         public GridLayerDefinition GetLayerDefinition(GridLayerType type)
@@ -209,7 +228,7 @@ namespace GridSystem
                 return;
             }
 
-            var worldPos = GetWorldPosition(cellData.x, cellData.z, cellData.elevation);
+            var worldPos = GetCellCenterWorldPosition(cellData.x, cellData.z, cellData.elevation);
             GameObject instance;
 
 #if UNITY_EDITOR
