@@ -5,210 +5,619 @@ using UnityEngine;
 namespace GridSystem
 {
     /// <summary>
-    /// Simple grid-based enemy AI: finds every TreasureChest on whichever grid it's
-    /// currently standing on, checks them closest-first, and paths to the first one
-    /// it can actually reach via A* (straight-line "closest" isn't always true-closest
-    /// once walls are in the way). After reaching a chest, it pauses there for a bit,
-    /// then moves on to a different chest.
+    /// Enemy AI that searches for TreasureChests using the custom
+    /// grid + A* pathfinding system.
     ///
-    /// Cross-grid fallback: A* can only path within a single grid (two separate
-    /// GridManagers have no bridge between their coordinate spaces). If the closest
-    /// chest lives on a different grid than the one this enemy is standing on - or no
-    /// chest on its own grid is reachable at all - it walks straight (ignoring grid
-    /// cells) toward the nearest chest on any other assigned grid instead of freezing.
+    /// Supports:
+    /// - Multiple grids
+    /// - Elevation
+    /// - Climbing
+    /// - Dropping
+    /// - Walls
+    /// - Terrain movement costs
+    /// - Repathing
+    /// - Stuck detection
+    /// - Waiting at treasure
+    /// - Cross-grid fallback (walk straight to a chest on another grid if no in-grid path exists)
+    /// - Auto-corrected standing height (accounts for both the tile's real surface AND the enemy's own pivot)
+    /// - Rotating to face its movement direction
     /// </summary>
     public class EnemyAI : MonoBehaviour
     {
-        private enum State { Moving, MovingDirect, WaitingAtChest }
+        private enum State
+        {
+            Moving,
+            MovingDirect,
+            WaitingAtChest,
+            NoPath
+        }
+
+        // =========================================================
+        // GRIDS
+        // =========================================================
 
         [Header("Grids")]
-        [Tooltip("Every grid this enemy is allowed to consider. It auto-detects which one it's actually standing on based on its position. Leave empty to allow ANY grid/chest in the scene with no restriction.")]
+
+        [Tooltip(
+            "Grids this enemy is allowed to use. " +
+            "If empty, every grid is allowed.")]
         public GridManager[] grids;
 
-        [Tooltip("Optional - assign so placed Walls (or anything with BlocksMovement) are treated as obstacles.")]
+        [Tooltip(
+            "Optional GridObjectManager used to detect walls " +
+            "and other blocking objects.")]
         public GridObjectManager objectManager;
 
-        [Header("Movement")]
-        public float moveSpeed = 3f;
-        [Tooltip("Max elevation difference (in steps) the enemy can climb between adjacent cells.")]
-        public int maxClimbableElevation = 1;
-        [Tooltip("Distance to a waypoint/target at which it's considered 'reached'.")]
-        public float waypointReachedThreshold = 0.05f;
-        [Tooltip("How far above the tile's actual top surface the enemy's pivot should sit. 0 if your enemy prefab's pivot is at its feet; roughly half its height if the pivot is at its center.")]
-        public float agentHeightOffset = 0f;
-
-        [Header("Cross-Grid Fallback")]
-        [Tooltip("If no chest is reachable via A* on the current grid, walk straight (ignoring grid cells/pathing) toward the closest chest on any other assigned grid instead of standing still.")]
+        [Tooltip(
+            "If no chest is reachable via A* on the enemy's current grid, " +
+            "walk straight (ignoring grid cells) toward the closest chest " +
+            "on any other allowed grid instead of standing still.")]
         public bool allowDirectMovementAcrossGrids = true;
 
-        [Header("At The Chest")]
-        [Tooltip("How many seconds to pause after reaching a chest before moving to the next one.")]
+
+        // =========================================================
+        // MOVEMENT
+        // =========================================================
+
+        [Header("Movement")]
+
+        [Min(0.01f)]
+        public float moveSpeed = 3f;
+
+        [Tooltip(
+            "Maximum number of elevation levels the enemy can climb.")]
+        public int maxClimbableElevation = 1;
+
+        [Tooltip(
+            "Maximum number of elevation levels the enemy can drop.")]
+        public int maxDropElevation = 2;
+
+        [Tooltip(
+            "Distance from a waypoint before it is considered reached.")]
+        public float waypointReachedThreshold = 0.05f;
+
+        [Tooltip(
+            "Extra manual vertical nudge on top of the automatically " +
+            "measured tile-surface + enemy-pivot offset. Leave at 0 " +
+            "unless something still looks slightly off after testing.")]
+        public float agentHeightOffset = 0f;
+
+
+        // =========================================================
+        // ROTATION
+        // =========================================================
+
+        [Header("Rotation")]
+
+        [Tooltip("Rotate to face the direction it's currently moving.")]
+        public bool rotateTowardsMovement = true;
+
+        [Tooltip("How fast (degrees/second) it turns to face its movement direction.")]
+        public float rotationSpeedDegrees = 540f;
+
+
+        // =========================================================
+        // CHEST
+        // =========================================================
+
+        [Header("Treasure")]
+
+        [Tooltip(
+            "How long the enemy waits after reaching a chest.")]
         public float waitAtChestDuration = 3f;
 
-        [Header("Re-pathing")]
-        [Tooltip("How often (seconds) to re-scan for the closest reachable chest while moving. Lower = more responsive to new obstacles/chests, higher = cheaper.")]
+
+        // =========================================================
+        // PATHFINDING
+        // =========================================================
+
+        [Header("Pathfinding")]
+
+        [Tooltip(
+            "How often the enemy checks whether its current path " +
+            "is still valid.")]
         public float repathInterval = 1f;
 
+        [Tooltip(
+            "If true, the enemy will calculate a new path when " +
+            "the current path becomes invalid.")]
+        public bool repathWhenBlocked = true;
+
+
+        // =========================================================
+        // STUCK DETECTION
+        // =========================================================
+
+        [Header("Stuck Detection")]
+
+        [Tooltip(
+            "How long the enemy can remain almost stationary " +
+            "before recalculating its path.")]
+        public float stuckCheckTime = 1.5f;
+
+        [Tooltip(
+            "Minimum movement during the stuck check period.")]
+        public float minimumMovementWhileMoving = 0.05f;
+
+
+        // =========================================================
+        // DEBUG
+        // =========================================================
+
         [Header("Debug")]
-        [Tooltip("Logs exactly why this enemy isn't finding/reaching a chest. Turn this on while troubleshooting, off once things work.")]
+
         public bool debugLogging = true;
 
-        /// <summary>Raised the moment this enemy arrives at its target chest.</summary>
+        public bool drawPath = true;
+
+
+        // =========================================================
+        // EVENTS
+        // =========================================================
+
         public event Action<TreasureChest> OnChestReached;
-        /// <summary>Raised when the wait-at-chest pause ends and it sets off again.</summary>
+
         public event Action<TreasureChest> OnLeavingChest;
 
+
+        // =========================================================
+        // PUBLIC STATE
+        // =========================================================
+
         public TreasureChest CurrentTarget { get; private set; }
+
         public GridManager CurrentGrid { get; private set; }
-        public IReadOnlyList<Vector2Int> CurrentPath => currentPath;
+
+        public IReadOnlyList<Vector2Int> CurrentPath =>
+            currentPath;
+
         /// <summary>True while walking straight to a chest on another grid instead of following an A* path.</summary>
         public bool IsMovingDirect => state == State.MovingDirect;
 
-        private State state = State.Moving;
+
+        // =========================================================
+        // INTERNAL STATE
+        // =========================================================
+
+        private State state = State.NoPath;
+
         private List<Vector2Int> currentPath;
+
         private int pathIndex;
+
         private float repathTimer;
+
         private float waitTimer;
+
         private TreasureChest lastVisitedChest;
+
+        private float stuckTimer;
+
+        private Vector3 lastPosition;
+
+        /// <summary>
+        /// Distance from this transform's own pivot down to the bottom of its
+        /// collider/renderer, measured once automatically. A center-pivoted
+        /// capsule needs this added on top of the tile's surface Y, or it
+        /// sinks in by half its own height - a corner/feet-pivoted model
+        /// measures out to ~0 and this has no effect.
+        /// </summary>
+        private float autoPivotToFeetOffset;
+
+
+        // =========================================================
+        // START
+        // =========================================================
 
         private void Start()
         {
+            lastPosition = transform.position;
+
+            autoPivotToFeetOffset = ComputePivotToFeetOffset();
+
             FindAndPathToClosestReachableChest();
+
+            // Correct an initial hand-placed position (floating/sunk) immediately,
+            // instead of waiting for the first movement step to gradually fix it.
+            SnapToCurrentCellSurface();
         }
+
+        /// <summary>
+        /// Measures how far this object's pivot sits above its own lowest point
+        /// (collider bounds preferred, falls back to renderer bounds). Call once -
+        /// if you swap the model/collider at runtime, call this again yourself.
+        /// </summary>
+        private float ComputePivotToFeetOffset()
+        {
+            var collider = GetComponentInChildren<Collider>();
+            if (collider != null)
+                return transform.position.y - collider.bounds.min.y;
+
+            var renderer = GetComponentInChildren<Renderer>();
+            if (renderer != null)
+                return transform.position.y - renderer.bounds.min.y;
+
+            return 0f;
+        }
+
+        /// <summary>Snaps the enemy exactly onto the surface of whichever cell it's currently over.</summary>
+        private void SnapToCurrentCellSurface()
+        {
+            var grid = DetermineCurrentGrid();
+            if (grid == null) return;
+
+            var cell = WorldToGridCell(grid, transform.position);
+            transform.position = CellToWorldPosition(grid, cell);
+        }
+
+
+        // =========================================================
+        // UPDATE
+        // =========================================================
 
         private void Update()
         {
-            if (state == State.WaitingAtChest)
+            switch (state)
             {
-                waitTimer -= Time.deltaTime;
-                if (waitTimer <= 0f)
-                {
-                    var leaving = CurrentTarget;
-                    repathTimer = 0f;
-                    FindAndPathToClosestReachableChest(excludeChest: lastVisitedChest);
-                    if (leaving != null) OnLeavingChest?.Invoke(leaving);
-                }
+                case State.WaitingAtChest:
+
+                    UpdateWaiting();
+
+                    break;
+
+
+                case State.Moving:
+
+                    UpdateMoving();
+
+                    break;
+
+
+                case State.MovingDirect:
+
+                    UpdateMovingDirect();
+
+                    break;
+
+
+                case State.NoPath:
+
+                    UpdateNoPath();
+
+                    break;
+            }
+        }
+
+
+        // =========================================================
+        // WAITING
+        // =========================================================
+
+        private void UpdateWaiting()
+        {
+            waitTimer -= Time.deltaTime;
+
+            if (waitTimer > 0f)
+                return;
+
+            TreasureChest leaving = CurrentTarget;
+
+            FindAndPathToClosestReachableChest(
+                excludeChest: lastVisitedChest);
+
+            if (leaving != null)
+                OnLeavingChest?.Invoke(leaving);
+        }
+
+
+        // =========================================================
+        // MOVING (A* path on the current grid)
+        // =========================================================
+
+        private void UpdateMoving()
+        {
+            if (CurrentTarget == null ||
+                currentPath == null ||
+                CurrentGrid == null)
+            {
+                FindAndPathToClosestReachableChest();
                 return;
             }
 
+            /*
+             * Check whether the current path should be recalculated.
+             */
             repathTimer -= Time.deltaTime;
+
+            if (repathTimer <= 0f)
+            {
+                repathTimer = repathInterval;
+
+                if (repathWhenBlocked &&
+                    !CurrentPathStillValid())
+                {
+                    if (debugLogging)
+                    {
+                        Debug.Log(
+                            $"[EnemyAI] '{name}' current path became invalid. Recalculating.",
+                            this);
+                    }
+
+                    FindAndPathToClosestReachableChest();
+                    return;
+                }
+            }
+
+            FollowCurrentPath();
+
+            CheckIfStuck();
+        }
+
+
+        // =========================================================
+        // MOVING DIRECT (straight line to a chest on another grid)
+        // =========================================================
+
+        private void UpdateMovingDirect()
+        {
+            if (CurrentTarget == null)
+            {
+                FindAndPathToClosestReachableChest();
+                return;
+            }
+
+            /*
+             * Periodically re-check - a real in-grid path might become
+             * available (e.g. it wandered onto the target's own grid).
+             */
+            repathTimer -= Time.deltaTime;
+
             if (repathTimer <= 0f)
             {
                 repathTimer = repathInterval;
                 FindAndPathToClosestReachableChest();
+
+                if (state != State.MovingDirect)
+                    return;
             }
 
-            if (state == State.MovingDirect)
-                FollowDirectMovement();
-            else
-                FollowCurrentPath();
+            FollowDirectMovement();
+
+            CheckIfStuck();
         }
 
-        /// <summary>
-        /// Works out which of the assigned Grids this enemy is actually standing on
-        /// right now, based on its world position. Handles overlapping/adjacent grids
-        /// by picking whichever grid's cell center is closest to the enemy.
-        /// </summary>
-        public GridManager DetermineCurrentGrid()
+
+        // =========================================================
+        // NO PATH
+        // =========================================================
+
+        private void UpdateNoPath()
         {
-            if (grids == null || grids.Length == 0)
-                return null;
+            repathTimer -= Time.deltaTime;
 
-            GridManager best = null;
-            float bestDistanceSqr = float.MaxValue;
-
-            foreach (var candidateGrid in grids)
+            if (repathTimer <= 0f)
             {
-                if (candidateGrid == null) continue;
+                repathTimer = repathInterval;
 
-                Vector2Int cell = WorldToGridCell(candidateGrid, transform.position);
-                if (!candidateGrid.IsInsideGrid(cell.x, cell.y)) continue;
-
-                var cellData = candidateGrid.GetCell(cell.x, cell.y);
-                if (cellData == null) continue; // grid exists but no cell generated at this spot
-
-                Vector3 cellCenter = candidateGrid.GetCellCenterWorldPosition(cell.x, cell.y, cellData.elevation);
-                float distanceSqr = (transform.position - cellCenter).sqrMagnitude;
-
-                if (distanceSqr < bestDistanceSqr)
-                {
-                    bestDistanceSqr = distanceSqr;
-                    best = candidateGrid;
-                }
+                FindAndPathToClosestReachableChest();
             }
-
-            return best;
         }
 
-        /// <summary>
-        /// Tries, in order: (1) an A*-reachable chest on the grid the enemy is currently
-        /// standing on, (2) if none exists, a straight-line walk toward the nearest chest
-        /// on any other assigned grid (see allowDirectMovementAcrossGrids).
-        /// </summary>
-        /// <param name="excludeChest">Skip this chest (e.g. the one just visited), unless it's the only option available.</param>
-        public void FindAndPathToClosestReachableChest(TreasureChest excludeChest = null)
+
+        // =========================================================
+        // FIND TARGET
+        // =========================================================
+
+        public void FindAndPathToClosestReachableChest(
+            TreasureChest excludeChest = null)
         {
             CurrentGrid = DetermineCurrentGrid();
 
             if (CurrentGrid != null)
             {
-                Vector2Int myCell = WorldToGridCell(CurrentGrid, transform.position);
+                Vector2Int startCell =
+                    WorldToGridCell(
+                        CurrentGrid,
+                        transform.position);
 
-                var candidates = new List<TreasureChest>();
-                foreach (var chest in TreasureChest.All)
+                GridCellData startData =
+                    CurrentGrid.GetCell(
+                        startCell.x,
+                        startCell.y);
+
+                if (startData != null)
                 {
-                    if (chest.grid == CurrentGrid && chest != excludeChest)
-                        candidates.Add(chest);
-                }
+                    // -----------------------------------------------------
+                    // FIND CHESTS ON CURRENT GRID
+                    // -----------------------------------------------------
 
-                if (candidates.Count == 0 && excludeChest != null && excludeChest.grid == CurrentGrid)
-                    candidates.Add(excludeChest);
+                    var candidates =
+                        new List<TreasureChest>();
 
-                candidates.Sort((a, b) => SqrDistance(a, myCell).CompareTo(SqrDistance(b, myCell)));
-
-                foreach (var chest in candidates)
-                {
-                    var goal = new Vector2Int(chest.GridX, chest.GridZ);
-                    var path = GridPathfinder.FindPath(CurrentGrid, myCell, goal, objectManager, maxClimbableElevation);
-
-                    if (path != null)
+                    foreach (TreasureChest chest in TreasureChest.All)
                     {
-                        if (debugLogging) Debug.Log($"[EnemyAI] '{name}' pathing (A*) to chest '{chest.name}' at ({goal.x},{goal.y}) on '{CurrentGrid.name}' - {path.Count} steps.", this);
-                        CurrentTarget = chest;
-                        currentPath = path;
-                        pathIndex = 0;
-                        state = State.Moving;
-                        return;
+                        if (chest == null)
+                            continue;
+
+                        if (chest.grid != CurrentGrid)
+                            continue;
+
+                        if (chest == excludeChest)
+                            continue;
+
+                        candidates.Add(chest);
+                    }
+
+                    /*
+                     * If we excluded the last chest and there are no
+                     * alternatives, allow the enemy to revisit it.
+                     */
+                    if (candidates.Count == 0 &&
+                        excludeChest != null &&
+                        excludeChest.grid == CurrentGrid)
+                    {
+                        candidates.Add(excludeChest);
+                    }
+
+                    if (candidates.Count == 0)
+                    {
+                        if (debugLogging)
+                        {
+                            Debug.LogWarning(
+                                $"[EnemyAI] '{name}' is on grid '{CurrentGrid.name}', but found ZERO TreasureChest(s) " +
+                                $"whose 'grid' field is set to that exact GridManager. Check each chest's Grid field in " +
+                                $"the Inspector - if this enemy's grid isn't where the chest actually is, this is expected " +
+                                $"(the cross-grid fallback below will handle it); if you expect them to match, verify the " +
+                                $"chest's Grid field points at the SAME GridManager component (not a duplicate/second one).",
+                                this);
+                        }
+                    }
+                    else
+                    {
+                        /*
+                         * Try geographically closest chests first.
+                         * A* still determines whether they are actually reachable.
+                         */
+                        candidates.Sort(
+                            (a, b) =>
+                                SqrDistance(a, startCell)
+                                .CompareTo(
+                                    SqrDistance(b, startCell)));
+
+                        // -----------------------------------------------------
+                        // TRY A*
+                        // -----------------------------------------------------
+
+                        bool foundPath = false;
+
+                        foreach (TreasureChest chest in candidates)
+                        {
+                            Vector2Int goal =
+                                new Vector2Int(
+                                    chest.GridX,
+                                    chest.GridZ);
+
+                            List<Vector2Int> path =
+                                GridPathfinder.FindPath(
+                                    CurrentGrid,
+                                    startCell,
+                                    goal,
+                                    out GridPathfinder.FailureReason failureReason,
+                                    objectManager,
+                                    maxClimbableElevation,
+                                    maxDropElevation);
+
+                            if (path == null)
+                            {
+                                if (debugLogging)
+                                    LogPathFailure(chest, startCell, goal, failureReason);
+
+                                continue;
+                            }
+
+                            /*
+                             * Found a valid in-grid path.
+                             */
+                            CurrentTarget = chest;
+
+                            currentPath = path;
+
+                            pathIndex = 0;
+
+                            state = State.Moving;
+
+                            repathTimer = repathInterval;
+
+                            stuckTimer = 0f;
+
+                            lastPosition = transform.position;
+
+                            if (debugLogging)
+                            {
+                                Debug.Log(
+                                    $"[EnemyAI] '{name}' found A* path to '{chest.name}' " +
+                                    $"with {path.Count} cells.",
+                                    this);
+
+                                LogPathElevationProfile(path);
+                            }
+
+                            foundPath = true;
+                            break;
+                        }
+
+                        if (foundPath)
+                            return;
+
+                        if (debugLogging)
+                        {
+                            Debug.LogWarning(
+                                $"[EnemyAI] '{name}' found {candidates.Count} chest(s) on its own grid " +
+                                $"'{CurrentGrid.name}', but none are reachable via pathfinding. Trying cross-grid fallback...",
+                                this);
+                        }
                     }
                 }
-
-                if (debugLogging && candidates.Count > 0)
-                    Debug.LogWarning($"[EnemyAI] '{name}' found {candidates.Count} chest(s) on its own grid '{CurrentGrid.name}', but none are reachable via pathfinding (walls/unwalkable terrain/too steep). Trying cross-grid fallback...", this);
+                else if (debugLogging)
+                {
+                    Debug.LogWarning(
+                        $"[EnemyAI] '{name}' is standing outside any generated cell on '{CurrentGrid.name}'. Trying cross-grid fallback...",
+                        this);
+                }
             }
             else if (debugLogging)
             {
-                Debug.LogWarning($"[EnemyAI] '{name}' isn't standing on any assigned grid's cell. Trying cross-grid fallback...", this);
+                Debug.LogWarning(
+                    $"[EnemyAI] '{name}' is not standing on a valid grid cell. Trying cross-grid fallback...",
+                    this);
             }
 
-            // Fallback: no A*-reachable chest on our own grid (or no current grid at all).
-            // Walk straight toward the nearest chest on ANY other allowed grid.
+            // -----------------------------------------------------
+            // CROSS-GRID FALLBACK
+            // -----------------------------------------------------
+            // No A*-reachable chest on our own grid (or no current grid at all).
+            // Walk straight toward the nearest chest on ANY other allowed grid,
+            // since real pathfinding can't bridge two separate grids.
+
             if (allowDirectMovementAcrossGrids)
             {
-                var nearest = FindNearestChestOnAnyAllowedGrid(excludeChest);
+                TreasureChest nearest =
+                    FindNearestChestOnAnyAllowedGrid(excludeChest);
+
                 if (nearest != null)
                 {
-                    if (debugLogging) Debug.Log($"[EnemyAI] '{name}' has no in-grid path - walking directly (straight line, ignoring grid cells) to '{nearest.name}' on grid '{(nearest.grid != null ? nearest.grid.name : "none")}'.", this);
+                    if (debugLogging)
+                    {
+                        Debug.Log(
+                            $"[EnemyAI] '{name}' has no in-grid path - walking directly " +
+                            $"(straight line, ignoring grid cells) to '{nearest.name}' on grid " +
+                            $"'{(nearest.grid != null ? nearest.grid.name : "none")}'.",
+                            this);
+                    }
+
                     CurrentTarget = nearest;
                     currentPath = null;
+                    pathIndex = 0;
                     state = State.MovingDirect;
+                    repathTimer = repathInterval;
+                    stuckTimer = 0f;
+                    lastPosition = transform.position;
                     return;
                 }
             }
 
-            if (debugLogging) Debug.LogWarning($"[EnemyAI] '{name}' found no treasure chest to target at all.", this);
-            CurrentTarget = null;
-            currentPath = null;
-            state = State.Moving;
+            // -----------------------------------------------------
+            // NO CHEST REACHABLE ANYWHERE
+            // -----------------------------------------------------
+
+            if (debugLogging)
+            {
+                Debug.LogWarning(
+                    $"[EnemyAI] '{name}' found no treasure chest to target at all.",
+                    this);
+            }
+
+            SetNoPath();
         }
 
         /// <summary>Closest chest (straight-line) across every grid this enemy is allowed to consider.</summary>
@@ -219,6 +628,7 @@ namespace GridSystem
 
             foreach (var chest in TreasureChest.All)
             {
+                if (chest == null) continue;
                 if (chest == exclude) continue;
                 if (!IsGridAllowed(chest.grid)) continue;
 
@@ -245,89 +655,694 @@ namespace GridSystem
             return Array.IndexOf(grids, chestGrid) >= 0;
         }
 
+        /// <summary>
+        /// Explains exactly why GridPathfinder rejected a route to a specific chest -
+        /// this is the log to check when a path "should" exist (e.g. through elevated
+        /// terrain) but the pathfinder disagrees.
+        /// </summary>
+        private void LogPathFailure(
+            TreasureChest chest,
+            Vector2Int startCell,
+            Vector2Int goalCell,
+            GridPathfinder.FailureReason reason)
+        {
+            var startData = CurrentGrid.GetCell(startCell.x, startCell.y);
+            var goalData = CurrentGrid.GetCell(goalCell.x, goalCell.y);
+            int startElevation = startData != null ? startData.elevation : 0;
+            int goalElevation = goalData != null ? goalData.elevation : 0;
+
+            switch (reason)
+            {
+                case GridPathfinder.FailureReason.StartNotWalkable:
+                    Debug.LogWarning(
+                        $"[EnemyAI] '{name}' can't path to '{chest.name}': its OWN cell ({startCell.x},{startCell.y}) " +
+                        $"on '{CurrentGrid.name}' isn't walkable. Check that cell's terrain layer's 'Walkable' setting, " +
+                        $"or whether a blocking object (e.g. a Wall) is sitting on it.", this);
+                    break;
+
+                case GridPathfinder.FailureReason.GoalNotWalkable:
+                    Debug.LogWarning(
+                        $"[EnemyAI] '{name}' can't path to '{chest.name}': the chest's cell ({goalCell.x},{goalCell.y}) " +
+                        $"on '{CurrentGrid.name}' isn't walkable. Check that cell's terrain layer's 'Walkable' setting, " +
+                        $"or whether a blocking object is sitting on the chest's cell.", this);
+                    break;
+
+                case GridPathfinder.FailureReason.NoRouteFound:
+                    Debug.LogWarning(
+                        $"[EnemyAI] '{name}' can't path to '{chest.name}': start ({startCell.x},{startCell.y}, elevation {startElevation}) " +
+                        $"and goal ({goalCell.x},{goalCell.y}, elevation {goalElevation}) are both walkable, but no connected route " +
+                        $"exists between them with Max Climbable Elevation={maxClimbableElevation} / Max Drop Elevation={maxDropElevation}. " +
+                        $"Likely causes: (1) a step along the route rises/drops more than those limits in a single cell - e.g. a ramp/staircase " +
+                        $"that jumps several elevation levels over too few cells, (2) a 'hole' - a cell with no terrain generated at all - splits " +
+                        $"the walkable area in two, or (3) the route is blocked by a Wall or unwalkable terrain (river/lava) with no way around it.",
+                        this);
+                    break;
+            }
+        }
+
+
+        /// <summary>
+        /// Prints the actual stored elevation of every cell along a found path.
+        /// If these are all the same number even across tiles that look visually
+        /// raised/lowered, those tiles were likely made by painting a taller/shorter
+        /// PREFAB rather than using the Sculpt Height tool - only Sculpt Height
+        /// actually changes a cell's stored elevation value that pathfinding reads.
+        /// </summary>
+        private void LogPathElevationProfile(List<Vector2Int> path)
+        {
+            var elevations = new List<int>(path.Count);
+
+            foreach (var step in path)
+            {
+                var stepData = CurrentGrid.GetCell(step.x, step.y);
+                elevations.Add(stepData != null ? stepData.elevation : 0);
+            }
+
+            Debug.Log(
+                $"[EnemyAI] '{name}' path elevation profile: [{string.Join(", ", elevations)}]. " +
+                $"If every value here is the same even where tiles look raised/lowered, those cells " +
+                $"were never actually Sculpted - use the Sculpt Height tool on them in the Editor.",
+                this);
+        }
+
+
+        // =========================================================
+        // DETERMINE CURRENT GRID
+        // =========================================================
+
+        public GridManager DetermineCurrentGrid()
+        {
+            if (grids == null ||
+                grids.Length == 0)
+            {
+                return FindClosestGridInScene();
+            }
+
+            GridManager bestGrid = null;
+
+            float bestDistanceSqr =
+                float.MaxValue;
+
+
+            foreach (GridManager candidate in grids)
+            {
+                if (candidate == null)
+                    continue;
+
+                Vector2Int cell =
+                    WorldToGridCell(
+                        candidate,
+                        transform.position);
+
+                if (!candidate.IsInsideGrid(
+                    cell.x,
+                    cell.y))
+                {
+                    continue;
+                }
+
+                GridCellData cellData =
+                    candidate.GetCell(
+                        cell.x,
+                        cell.y);
+
+                if (cellData == null)
+                    continue;
+
+
+                Vector3 cellCenter =
+                    candidate.GetCellCenterWorldPosition(
+                        cell.x,
+                        cell.y,
+                        cellData.elevation);
+
+
+                float distance =
+                    (transform.position -
+                     cellCenter).sqrMagnitude;
+
+
+                if (distance < bestDistanceSqr)
+                {
+                    bestDistanceSqr = distance;
+
+                    bestGrid = candidate;
+                }
+            }
+
+            return bestGrid;
+        }
+
+
+        // =========================================================
+        // FALLBACK GRID SEARCH
+        // =========================================================
+
+        private GridManager FindClosestGridInScene()
+        {
+            GridManager[] allGrids =
+                FindObjectsByType<GridManager>(
+                    FindObjectsSortMode.None);
+
+            GridManager best = null;
+
+            float bestDistance =
+                float.MaxValue;
+
+
+            foreach (GridManager grid in allGrids)
+            {
+                if (grid == null)
+                    continue;
+
+                Vector2Int cell =
+                    WorldToGridCell(
+                        grid,
+                        transform.position);
+
+                if (!grid.IsInsideGrid(
+                    cell.x,
+                    cell.y))
+                {
+                    continue;
+                }
+
+                GridCellData data =
+                    grid.GetCell(
+                        cell.x,
+                        cell.y);
+
+                if (data == null)
+                    continue;
+
+                Vector3 center =
+                    grid.GetCellCenterWorldPosition(
+                        cell.x,
+                        cell.y,
+                        data.elevation);
+
+                float distance =
+                    (transform.position -
+                     center).sqrMagnitude;
+
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+
+                    best = grid;
+                }
+            }
+
+            return best;
+        }
+
+
+        // =========================================================
+        // FOLLOW PATH
+        // =========================================================
+
         private void FollowCurrentPath()
         {
-            if (currentPath == null || pathIndex >= currentPath.Count || CurrentGrid == null)
+            if (currentPath == null ||
+                pathIndex >= currentPath.Count)
+            {
                 return;
+            }
 
-            Vector3 targetWorldPos = CellToWorldPosition(CurrentGrid, currentPath[pathIndex]);
-            transform.position = Vector3.MoveTowards(transform.position, targetWorldPos, moveSpeed * Time.deltaTime);
 
-            if (Vector3.Distance(transform.position, targetWorldPos) <= waypointReachedThreshold)
+            Vector2Int currentWaypoint =
+                currentPath[pathIndex];
+
+
+            Vector3 targetWorldPosition =
+                CellToWorldPosition(
+                    CurrentGrid,
+                    currentWaypoint);
+
+
+            RotateTowards(targetWorldPosition);
+
+
+            transform.position =
+                Vector3.MoveTowards(
+                    transform.position,
+                    targetWorldPosition,
+                    moveSpeed *
+                    Time.deltaTime);
+
+
+            if (Vector3.Distance(
+                    transform.position,
+                    targetWorldPosition)
+                <= waypointReachedThreshold)
             {
                 pathIndex++;
 
-                if (pathIndex >= currentPath.Count && CurrentTarget != null)
+
+                if (pathIndex >= currentPath.Count)
                 {
-                    ArriveAtChest(CurrentTarget);
+                    if (CurrentTarget != null)
+                    {
+                        ArriveAtChest(
+                            CurrentTarget);
+                    }
                 }
             }
         }
 
+
+        // =========================================================
+        // FOLLOW DIRECT MOVEMENT (cross-grid fallback)
+        // =========================================================
+
         private void FollowDirectMovement()
         {
-            if (CurrentTarget == null) return;
+            if (CurrentTarget == null)
+                return;
 
-            Vector3 targetPos = CurrentTarget.transform.position;
-            transform.position = Vector3.MoveTowards(transform.position, targetPos, moveSpeed * Time.deltaTime);
+            Vector3 targetPosition = CurrentTarget.transform.position;
 
-            if (Vector3.Distance(transform.position, targetPos) <= waypointReachedThreshold)
+            /*
+             * Move in XZ toward the target first. Y is then corrected below based
+             * on whichever grid (if any - could be this enemy's own grid, the
+             * target's grid, or neither) actually has generated terrain under the
+             * new XZ position, so it keeps respecting real elevation/height for
+             * BOTH grids while crossing, not just a blind straight 3D line that
+             * only happens to be correct at the very end.
+             */
+            Vector3 flatCurrent = new Vector3(transform.position.x, targetPosition.y, transform.position.z);
+            Vector3 nextFlat = Vector3.MoveTowards(flatCurrent, targetPosition, moveSpeed * Time.deltaTime);
+
+            // Default: hold the current height if no grid has terrain here (a true gap).
+            float correctedY = transform.position.y;
+
+            GridManager standingGrid = FindGridUnderPosition(nextFlat);
+            if (standingGrid != null)
+            {
+                Vector2Int cell = WorldToGridCell(standingGrid, nextFlat);
+                // Only take the height from this lookup - snapping the full XZ onto the
+                // cell center too would fight the continuous MoveTowards step above and
+                // make the enemy appear stuck oscillating in place.
+                correctedY = CellToWorldPosition(standingGrid, cell).y;
+            }
+
+            Vector3 nextPosition = new Vector3(nextFlat.x, correctedY, nextFlat.z);
+
+            RotateTowards(nextPosition);
+
+            transform.position = nextPosition;
+
+            if (Vector3.Distance(transform.position, targetPosition) <= waypointReachedThreshold)
             {
                 ArriveAtChest(CurrentTarget);
             }
         }
 
-        private void ArriveAtChest(TreasureChest chest)
-        {
-            lastVisitedChest = chest;
-            currentPath = null;
-            state = State.WaitingAtChest;
-            waitTimer = waitAtChestDuration;
-            OnChestReached?.Invoke(chest);
-        }
-
-        private static int SqrDistance(TreasureChest chest, Vector2Int from)
-        {
-            int dx = chest.GridX - from.x;
-            int dz = chest.GridZ - from.y;
-            return dx * dx + dz * dz;
-        }
-
-        private static Vector2Int WorldToGridCell(GridManager targetGrid, Vector3 worldPos)
-        {
-            Vector3 local = worldPos - targetGrid.gridOrigin;
-            int x = Mathf.FloorToInt(local.x / targetGrid.cellSize);
-            int z = Mathf.FloorToInt(local.z / targetGrid.cellSize);
-            return new Vector2Int(x, z);
-        }
-
         /// <summary>
-        /// World position the enemy should actually stand at for a given cell: the tile's
-        /// real rendered top surface (read from its collider/renderer bounds), not its
-        /// center - otherwise a tile with any thickness leaves the enemy clipped inside it.
+        /// Finds whichever of this enemy's assigned Grids has a generated cell under
+        /// the given XZ position (ignoring Y - used while crossing open space between
+        /// grids, where we don't yet know what height to expect). Returns null if no
+        /// assigned grid has terrain there.
         /// </summary>
-        private Vector3 CellToWorldPosition(GridManager targetGrid, Vector2Int cell)
+        private GridManager FindGridUnderPosition(Vector3 worldPosition)
         {
-            var cellData = targetGrid.GetCell(cell.x, cell.y);
-            int elevation = cellData != null ? cellData.elevation : 0;
-            Vector3 basePos = targetGrid.GetCellCenterWorldPosition(cell.x, cell.y, elevation);
+            if (grids == null || grids.Length == 0)
+                return null;
 
-            float surfaceY = basePos.y;
+            GridManager best = null;
+            float bestDistanceSqr = float.MaxValue;
+            Vector2 flatPos = new Vector2(worldPosition.x, worldPosition.z);
 
-            if (cellData != null && cellData.instance != null)
+            foreach (var candidate in grids)
             {
-                var view = cellData.instance.GetComponent<GridCellView>();
-                if (view != null && view.TryGetWorldBounds(out Bounds bounds))
+                if (candidate == null) continue;
+
+                Vector2Int cell = WorldToGridCell(candidate, worldPosition);
+                if (!candidate.IsInsideGrid(cell.x, cell.y)) continue;
+
+                var cellData = candidate.GetCell(cell.x, cell.y);
+                if (cellData == null) continue;
+
+                Vector3 cellCenter = candidate.GetCellCenterWorldPosition(cell.x, cell.y, cellData.elevation);
+                Vector2 flatCenter = new Vector2(cellCenter.x, cellCenter.z);
+                float distanceSqr = (flatPos - flatCenter).sqrMagnitude;
+
+                if (distanceSqr < bestDistanceSqr)
                 {
-                    surfaceY = bounds.max.y;
+                    bestDistanceSqr = distanceSqr;
+                    best = candidate;
                 }
             }
 
-            return new Vector3(basePos.x, surfaceY + agentHeightOffset, basePos.z);
+            return best;
         }
+
+
+        // =========================================================
+        // ROTATION
+        // =========================================================
+
+        private void RotateTowards(Vector3 targetWorldPosition)
+        {
+            if (!rotateTowardsMovement)
+                return;
+
+            Vector3 direction = targetWorldPosition - transform.position;
+            direction.y = 0f;
+
+            if (direction.sqrMagnitude < 0.0001f)
+                return;
+
+            Quaternion targetRotation = Quaternion.LookRotation(direction.normalized, Vector3.up);
+
+            transform.rotation = Quaternion.RotateTowards(
+                transform.rotation,
+                targetRotation,
+                rotationSpeedDegrees * Time.deltaTime);
+        }
+
+
+        // =========================================================
+        // CHECK CURRENT PATH
+        // =========================================================
+
+        private bool CurrentPathStillValid()
+        {
+            if (currentPath == null)
+                return false;
+
+            if (CurrentGrid == null)
+                return false;
+
+            if (pathIndex >= currentPath.Count)
+                return false;
+
+
+            /*
+             * Check the remaining path.
+             *
+             * If a wall gets placed after the enemy
+             * calculated its path, this catches it.
+             */
+            for (int i = pathIndex;
+                 i < currentPath.Count;
+                 i++)
+            {
+                Vector2Int cell =
+                    currentPath[i];
+
+                if (!IsCellWalkable(
+                    CurrentGrid,
+                    cell))
+                {
+                    return false;
+                }
+            }
+
+
+            return true;
+        }
+
+
+        private bool IsCellWalkable(
+            GridManager grid,
+            Vector2Int cell)
+        {
+            if (!grid.IsInsideGrid(
+                cell.x,
+                cell.y))
+            {
+                return false;
+            }
+
+            GridCellData data =
+                grid.GetCell(
+                    cell.x,
+                    cell.y);
+
+            if (data == null)
+                return false;
+
+
+            GridLayerDefinition definition =
+                grid.GetLayerDefinition(
+                    data.layerType);
+
+            if (definition != null &&
+                !definition.walkable)
+            {
+                return false;
+            }
+
+
+            if (objectManager != null)
+            {
+                var placed =
+                    objectManager.GetObjectAt(
+                        grid,
+                        cell.x,
+                        cell.y);
+
+                if (placed != null &&
+                    placed.definition != null &&
+                    placed.definition.BlocksMovement)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+
+        // =========================================================
+        // STUCK DETECTION
+        // =========================================================
+
+        private void CheckIfStuck()
+        {
+            stuckTimer += Time.deltaTime;
+
+
+            if (stuckTimer < stuckCheckTime)
+                return;
+
+
+            float distanceMoved =
+                Vector3.Distance(
+                    transform.position,
+                    lastPosition);
+
+
+            if (distanceMoved <
+                minimumMovementWhileMoving)
+            {
+                if (debugLogging)
+                {
+                    Debug.LogWarning(
+                        $"[EnemyAI] '{name}' appears stuck. Recalculating path.",
+                        this);
+                }
+
+                stuckTimer = 0f;
+
+                lastPosition =
+                    transform.position;
+
+                FindAndPathToClosestReachableChest();
+
+                return;
+            }
+
+
+            stuckTimer = 0f;
+
+            lastPosition =
+                transform.position;
+        }
+
+
+        // =========================================================
+        // ARRIVE AT CHEST
+        // =========================================================
+
+        private void ArriveAtChest(
+            TreasureChest chest)
+        {
+            if (chest == null)
+                return;
+
+            lastVisitedChest = chest;
+
+            currentPath = null;
+
+            pathIndex = 0;
+
+            state = State.WaitingAtChest;
+
+            waitTimer =
+                waitAtChestDuration;
+
+            OnChestReached?.Invoke(chest);
+
+
+            if (debugLogging)
+            {
+                Debug.Log(
+                    $"[EnemyAI] '{name}' reached chest '{chest.name}'.",
+                    this);
+            }
+        }
+
+
+        // =========================================================
+        // NO PATH
+        // =========================================================
+
+        private void SetNoPath()
+        {
+            CurrentTarget = null;
+
+            currentPath = null;
+
+            pathIndex = 0;
+
+            state = State.NoPath;
+
+            repathTimer = repathInterval;
+        }
+
+
+        // =========================================================
+        // DISTANCE
+        // =========================================================
+
+        private static int SqrDistance(
+            TreasureChest chest,
+            Vector2Int from)
+        {
+            int dx =
+                chest.GridX -
+                from.x;
+
+            int dz =
+                chest.GridZ -
+                from.y;
+
+            return dx * dx +
+                   dz * dz;
+        }
+
+
+        // =========================================================
+        // WORLD -> GRID
+        // =========================================================
+
+        private static Vector2Int WorldToGridCell(
+            GridManager grid,
+            Vector3 worldPosition)
+        {
+            Vector3 local =
+                worldPosition -
+                grid.gridOrigin;
+
+
+            int x =
+                Mathf.FloorToInt(
+                    local.x /
+                    grid.cellSize);
+
+            int z =
+                Mathf.FloorToInt(
+                    local.z /
+                    grid.cellSize);
+
+
+            return new Vector2Int(x, z);
+        }
+
+
+        // =========================================================
+        // GRID -> WORLD
+        // =========================================================
+
+        private Vector3 CellToWorldPosition(
+            GridManager grid,
+            Vector2Int cell)
+        {
+            GridCellData cellData =
+                grid.GetCell(
+                    cell.x,
+                    cell.y);
+
+
+            if (cellData == null)
+            {
+                return grid.GetCellCenterWorldPosition(
+                    cell.x,
+                    cell.y,
+                    0);
+            }
+
+
+            Vector3 basePosition =
+                grid.GetCellCenterWorldPosition(
+                    cell.x,
+                    cell.y,
+                    cellData.elevation);
+
+
+            float surfaceY =
+                basePosition.y;
+
+
+            /*
+             * Find the actual top of the tile.
+             *
+             * This prevents the enemy from being
+             * halfway inside a thick terrain prefab.
+             */
+            if (cellData.instance != null)
+            {
+                GridCellView view =
+                    cellData.instance
+                        .GetComponent<GridCellView>();
+
+
+                if (view != null &&
+                    view.TryGetWorldBounds(
+                        out Bounds bounds))
+                {
+                    surfaceY =
+                        bounds.max.y;
+                }
+            }
+
+
+            /*
+             * Add the enemy's own pivot-to-feet offset on top of the tile's
+             * surface, plus any manual fine-tune - otherwise a center-pivoted
+             * character model still sinks in by half its own height even
+             * though the tile surface itself was found correctly.
+             */
+            return new Vector3(
+                basePosition.x,
+                surfaceY +
+                autoPivotToFeetOffset +
+                agentHeightOffset,
+                basePosition.z);
+        }
+
+
+        // =========================================================
+        // DEBUG GIZMOS
+        // =========================================================
 
         private void OnDrawGizmosSelected()
         {
+            if (!drawPath)
+                return;
+
             if (state == State.MovingDirect && CurrentTarget != null)
             {
                 Gizmos.color = Color.magenta;
@@ -335,21 +1350,44 @@ namespace GridSystem
             }
             else if (CurrentGrid != null && currentPath != null)
             {
-                Gizmos.color = Color.cyan;
-                for (int i = 0; i < currentPath.Count - 1; i++)
+                Gizmos.color =
+                    Color.cyan;
+
+
+                for (int i = 0;
+                     i < currentPath.Count - 1;
+                     i++)
                 {
-                    Gizmos.DrawLine(
-                        CellToWorldPosition(CurrentGrid, currentPath[i]),
-                        CellToWorldPosition(CurrentGrid, currentPath[i + 1]));
+                    Vector3 a =
+                        CellToWorldPosition(
+                            CurrentGrid,
+                            currentPath[i]);
+
+                    Vector3 b =
+                        CellToWorldPosition(
+                            CurrentGrid,
+                            currentPath[i + 1]);
+
+
+                    Gizmos.DrawLine(a, b);
+
+                    Gizmos.DrawSphere(
+                        a,
+                        0.05f);
                 }
             }
 
+
             if (CurrentTarget != null)
             {
-                Gizmos.color = state == State.WaitingAtChest ? Color.green
-                              : state == State.MovingDirect ? Color.magenta
-                              : Color.red;
-                Gizmos.DrawWireSphere(CurrentTarget.transform.position, 0.5f);
+                Gizmos.color =
+                    state == State.WaitingAtChest ? Color.green
+                    : state == State.MovingDirect ? Color.magenta
+                    : Color.red;
+
+                Gizmos.DrawWireSphere(
+                    CurrentTarget.transform.position,
+                    0.5f);
             }
         }
     }
