@@ -883,11 +883,13 @@ namespace GridSystem
             RotateTowards(targetWorldPosition);
 
 
+            float effectiveSpeed = GetEffectiveMoveSpeed(CurrentGrid, transform.position);
+
             transform.position =
                 Vector3.MoveTowards(
                     transform.position,
                     targetWorldPosition,
-                    moveSpeed *
+                    effectiveSpeed *
                     Time.deltaTime);
 
 
@@ -931,7 +933,11 @@ namespace GridSystem
              * only happens to be correct at the very end.
              */
             Vector3 flatCurrent = new Vector3(transform.position.x, targetPosition.y, transform.position.z);
-            Vector3 nextFlat = Vector3.MoveTowards(flatCurrent, targetPosition, moveSpeed * Time.deltaTime);
+
+            GridManager currentStandingGrid = FindGridUnderPosition(transform.position);
+            float effectiveSpeed = GetEffectiveMoveSpeed(currentStandingGrid, transform.position);
+
+            Vector3 nextFlat = Vector3.MoveTowards(flatCurrent, targetPosition, effectiveSpeed * Time.deltaTime);
 
             // Default: hold the current height if no grid has terrain here (a true gap).
             float correctedY = transform.position.y;
@@ -959,10 +965,33 @@ namespace GridSystem
         }
 
         /// <summary>
-        /// Finds whichever of this enemy's assigned Grids has a generated cell under
-        /// the given XZ position (ignoring Y - used while crossing open space between
-        /// grids, where we don't yet know what height to expect). Returns null if no
-        /// assigned grid has terrain there.
+        /// This enemy's move speed, scaled down by the current cell's terrain
+        /// movementCost (from GridLayerDefinition). Cost 1 = normal speed,
+        /// 2 = half speed, 0.5 = double speed. Falls back to normal moveSpeed
+        /// if the grid/cell/layer definition isn't available.
+        /// </summary>
+        private float GetEffectiveMoveSpeed(GridManager grid, Vector3 worldPosition)
+        {
+            if (grid == null) return moveSpeed;
+
+            Vector2Int cell = WorldToGridCell(grid, worldPosition);
+            var cellData = grid.GetCell(cell.x, cell.y);
+            if (cellData == null) return moveSpeed;
+
+            var layerDef = grid.GetLayerDefinition(cellData.layerType);
+            if (layerDef == null) return moveSpeed;
+
+            float cost = Mathf.Max(0.01f, layerDef.movementCost);
+            return moveSpeed / cost;
+        }
+
+        /// <summary>
+        /// Finds whichever of this enemy's assigned Grids has a WALKABLE generated
+        /// cell under the given XZ position (ignoring Y - used while crossing open
+        /// space between grids, where we don't yet know what height to expect).
+        /// Non-walkable terrain (river/lava/etc, or a cell with no data) is never
+        /// treated as valid standing ground, even during the cross-grid fallback.
+        /// Returns null if no assigned grid has walkable terrain there.
         /// </summary>
         private GridManager FindGridUnderPosition(Vector3 worldPosition)
         {
@@ -982,6 +1011,9 @@ namespace GridSystem
 
                 var cellData = candidate.GetCell(cell.x, cell.y);
                 if (cellData == null) continue;
+
+                if (!GridPathfinder.IsCellWalkable(candidate, objectManager, cell))
+                    continue;
 
                 Vector3 cellCenter = candidate.GetCellCenterWorldPosition(cell.x, cell.y, cellData.elevation);
                 Vector2 flatCenter = new Vector2(cellCenter.x, cellCenter.z);

@@ -136,6 +136,13 @@ namespace GridSystem
                 return false;
             }
 
+            var terrainLayerDef = grid.GetLayerDefinition(terrainCell.layerType);
+            if (terrainLayerDef != null && !terrainLayerDef.placeable)
+            {
+                if (debugLogging) Debug.LogWarning($"[GridObjectManager] Placement failed: terrain layer '{terrainCell.layerType}' at ({x},{z}) on '{grid.name}' is marked not placeable.");
+                return false;
+            }
+
             var existing = GetObjectAt(grid, x, z);
             if (existing != null && (existing.definition == null || existing.definition.blocksCellForOtherObjects))
             {

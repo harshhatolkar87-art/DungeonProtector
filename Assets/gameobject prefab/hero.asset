@@ -14,10 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GridSystem.HeroDefinition
   displayName: 
   icon: {fileID: 0}
-  prefab: {fileID: 0}
-  heightOffset: 0
-  blocksCellForOtherObjects: 1
-  autoRemoveAfterSeconds: 0
+  prefab: {fileID: 9082589025117750643, guid: d36104c8052be96888e5a9dca91805e7, type: 3}
+  heightOffset: 1
+  blocksCellForOtherObjects: 0
+  autoRemoveAfterSeconds: 3
   maxHealth: 100
   moveSpeed: 3.5
   attackDamage: 15

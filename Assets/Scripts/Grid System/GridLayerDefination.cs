@@ -24,6 +24,9 @@ namespace GridSystem
         [Tooltip("Movement cost for pathfinding (higher = more expensive to cross).")]
         public float movementCost = 1f;
 
+        [Tooltip("Can Walls/Traps/Spells/Heroes be placed on this layer via GridObjectManager?")]
+        public bool placeable = true;
+
         [Header("Editor")]
         [Tooltip("Color used for gizmos / editor highlighting for this layer.")]
         public Color editorColor = Color.white;

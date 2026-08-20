@@ -15,5 +15,6 @@ MonoBehaviour:
   layerType: 2
   prefab: {fileID: 5941176300198136043, guid: b10bfde4073b56a95bd1a9829f1f6c63, type: 3}
   walkable: 0
-  movementCost: 1
+  movementCost: 100
+  placeable: 0
   editorColor: {r: 1, g: 0, b: 0, a: 1}
