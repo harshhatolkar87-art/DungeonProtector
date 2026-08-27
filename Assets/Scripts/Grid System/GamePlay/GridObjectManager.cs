@@ -150,7 +150,7 @@ namespace GridSystem
                 return false;
             }
 
-            Vector3 worldPos = grid.GetCellCenterWorldPosition(x, z, terrainCell.elevation) + Vector3.up * definition.heightOffset;
+            Vector3 worldPos = grid.GetCellSurfaceWorldPosition(x, z) + Vector3.up * definition.heightOffset;
 
             GameObject instance = Instantiate(definition.prefab, worldPos, Quaternion.identity, transform);
             instance.name = $"{definition.ObjectType}_{grid.name}_{x}_{z}";

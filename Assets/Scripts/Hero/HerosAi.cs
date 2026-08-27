@@ -18,6 +18,8 @@ namespace GridSystem
     /// - Uses the existing GridPathfinder to create a path.
     /// - Recalculates the path periodically as the enemy moves.
     /// - Respects elevation, climbing, dropping, terrain and blocking objects.
+    /// - Stands on the tile's real top surface (not its center), correcting for
+    ///   both tile thickness and the hero's own pivot automatically.
     /// </summary>
     public class HeroAI : MonoBehaviour
     {
@@ -83,6 +85,12 @@ namespace GridSystem
         [Tooltip(
             "Distance from the enemy at which the hero stops moving.")]
         public float attackDistance = 1.5f;
+
+        [Tooltip(
+            "Extra manual vertical nudge on top of the automatically measured " +
+            "tile-surface + hero-pivot offset. Leave at 0 unless something " +
+            "still looks slightly off after testing.")]
+        public float agentHeightOffset = 0f;
 
 
         // =========================================================
@@ -166,6 +174,15 @@ namespace GridSystem
 
         private GridManager lastKnownGrid;
 
+        /// <summary>
+        /// Distance from this transform's own pivot down to the bottom of its
+        /// collider/renderer, measured once automatically. A center-pivoted
+        /// capsule needs this added on top of the tile's surface Y, or it
+        /// sinks in by half its own height - a corner/feet-pivoted model
+        /// measures out to ~0 and this has no effect.
+        /// </summary>
+        private float autoPivotToFeetOffset;
+
 
         // =========================================================
         // PUBLIC ACCESS
@@ -195,6 +212,8 @@ namespace GridSystem
         {
             lastPosition = transform.position;
 
+            autoPivotToFeetOffset = ComputePivotToFeetOffset();
+
             FindSceneManagers();
 
             FindHeroGrid();
@@ -209,6 +228,10 @@ namespace GridSystem
                 return;
             }
 
+            // Correct an initial spawn/hand-placed position (floating/sunk)
+            // immediately, instead of waiting for the first movement step.
+            SnapToCurrentCellSurface();
+
             if (automaticallyFindEnemy && targetEnemy == null)
             {
                 FindClosestEnemy();
@@ -222,6 +245,33 @@ namespace GridSystem
             {
                 state = State.FindingTarget;
             }
+        }
+
+        /// <summary>
+        /// Measures how far this object's pivot sits above its own lowest point
+        /// (collider bounds preferred, falls back to renderer bounds). Call once -
+        /// if you swap the model/collider at runtime, call this again yourself.
+        /// </summary>
+        private float ComputePivotToFeetOffset()
+        {
+            var collider = GetComponentInChildren<Collider>();
+            if (collider != null)
+                return transform.position.y - collider.bounds.min.y;
+
+            var renderer = GetComponentInChildren<Renderer>();
+            if (renderer != null)
+                return transform.position.y - renderer.bounds.min.y;
+
+            return 0f;
+        }
+
+        /// <summary>Snaps the hero exactly onto the surface of whichever cell it's currently over.</summary>
+        private void SnapToCurrentCellSurface()
+        {
+            if (grid == null) return;
+
+            var cell = WorldToGridCell(grid, transform.position);
+            transform.position = CellStandingPosition(grid, cell);
         }
 
 
@@ -744,6 +794,7 @@ namespace GridSystem
 
             stuckTimer = 0f;
             lastPosition = transform.position;
+            lastSteerAngle = 0f;
 
             state = State.Moving;
 
@@ -796,25 +847,32 @@ namespace GridSystem
 
 
             Vector3 targetPosition =
-                enemyGrid.GetCellCenterWorldPosition(
-                    closestCell.x,
-                    closestCell.y,
-                    cell.elevation);
+                CellStandingPosition(
+                    enemyGrid,
+                    closestCell);
 
 
             /*
-             * Don't use the enemy's old position.
-             *
-             * We are only using this point to get onto the enemy's grid.
+             * Try the direct line first; if that step would land on a cell that
+             * DOES exist but is marked non-walkable (lava, river, a Wall) on
+             * either grid involved, steer around it by trying increasingly wide
+             * angles to each side instead of freezing dead in front of it.
+             * Falls back to holding position only if every direction tried is
+             * blocked (fully boxed in).
              */
+
+            Vector3 nextPosition =
+                ComputeSteeredStep(
+                    transform.position,
+                    targetPosition,
+                    moveSpeed * Time.deltaTime,
+                    grid,
+                    enemyGrid);
+
 
             RotateTowards(targetPosition);
 
-            transform.position =
-                Vector3.MoveTowards(
-                    transform.position,
-                    targetPosition,
-                    moveSpeed * Time.deltaTime);
+            transform.position = nextPosition;
 
 
             /*
@@ -871,10 +929,9 @@ namespace GridSystem
 
 
             Vector3 targetPosition =
-                grid.GetCellCenterWorldPosition(
-                    waypoint.x,
-                    waypoint.y,
-                    cell.elevation);
+                CellStandingPosition(
+                    grid,
+                    waypoint);
 
 
             RotateTowards(targetPosition);
@@ -925,6 +982,138 @@ namespace GridSystem
                         }
                     }
                 }
+            }
+        }
+
+
+        // =========================================================
+        // STANDING POSITION (tile surface + hero's own pivot offset)
+        // =========================================================
+
+        /// <summary>
+        /// World position the hero should actually stand at for a given cell:
+        /// the tile's real rendered top surface, PLUS this hero's own measured
+        /// pivot-to-feet offset (and any manual fine-tune). Use this everywhere
+        /// the hero targets a cell to move to - never GetCellCenterWorldPosition
+        /// directly, which is the middle of the tile, not somewhere to stand.
+        /// </summary>
+        private Vector3 CellStandingPosition(GridManager targetGrid, Vector2Int cell)
+        {
+            Vector3 surfacePosition = targetGrid.GetCellSurfaceWorldPosition(cell.x, cell.y);
+            return surfacePosition + Vector3.up * (autoPivotToFeetOffset + agentHeightOffset);
+        }
+
+        /// <summary>
+        /// The steer angle used last frame while avoiding an obstacle. Persisting this
+        /// (instead of recomputing from scratch every frame) is what stops the jittery
+        /// flip-flopping between different candidate directions near a boundary.
+        /// </summary>
+        private float lastSteerAngle;
+
+        /// <summary>
+        /// Picks a step toward targetPosition that avoids stepping onto a known
+        /// non-walkable cell: evaluates the direct line plus a fan of angles to each
+        /// side, and picks whichever UNBLOCKED one ends up closest to the target -
+        /// guaranteeing it always finds something to do as long as any direction is
+        /// open, rather than a strict pass/fail rule that could reject every option.
+        /// Prefers sticking with the same angle used last frame unless a meaningfully
+        /// better option exists, which is what stops jittery flip-flopping. Only
+        /// truly holds position if every single angle tried is blocked on both grids.
+        /// </summary>
+        private Vector3 ComputeSteeredStep(
+            Vector3 currentPosition,
+            Vector3 targetPosition,
+            float stepDistance,
+            GridManager gridA,
+            GridManager gridB)
+        {
+            Vector3 toTarget = targetPosition - currentPosition;
+            toTarget.y = 0f;
+
+            if (toTarget.sqrMagnitude < 0.0001f)
+                return currentPosition;
+
+            Vector3 direction = toTarget.normalized;
+
+            float[] angleOffsets =
+            {
+                0f, 20f, -20f, 40f, -40f, 60f, -60f, 80f, -80f,
+                100f, -100f, 120f, -120f, 140f, -140f, 160f, -160f
+            };
+
+            bool foundAny = false;
+            float bestAngle = 0f;
+            Vector3 bestPos = currentPosition;
+            float bestDistance = float.MaxValue;
+
+            bool persistedValid = false;
+            Vector3 persistedPos = currentPosition;
+            float persistedDistance = float.MaxValue;
+
+            foreach (float angle in angleOffsets)
+            {
+                Vector3 candidateDir = Quaternion.Euler(0f, angle, 0f) * direction;
+                Vector3 candidatePos = currentPosition + candidateDir * stepDistance;
+                candidatePos.y = targetPosition.y;
+
+                if (IsDefiniteNonWalkable(candidatePos, gridA, gridB))
+                    continue;
+
+                foundAny = true;
+                float distance = Vector3.Distance(candidatePos, targetPosition);
+
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    bestPos = candidatePos;
+                    bestAngle = angle;
+                }
+
+                if (Mathf.Approximately(angle, lastSteerAngle))
+                {
+                    persistedValid = true;
+                    persistedDistance = distance;
+                    persistedPos = candidatePos;
+                }
+            }
+
+            if (!foundAny)
+                return currentPosition; // fully boxed in on every angle tried
+
+            // Stick with the previous angle unless a meaningfully better option
+            // exists - this is what prevents flip-flopping between similar-quality
+            // candidates every single frame.
+            if (persistedValid && persistedDistance <= bestDistance + stepDistance * 0.5f)
+                return persistedPos;
+
+            lastSteerAngle = bestAngle;
+            return bestPos;
+        }
+
+        /// <summary>
+        /// True if either grid involved in the cross-grid bridging phase has actual
+        /// cell data at this XZ position that is explicitly marked non-walkable
+        /// (lava, river, a Wall, etc.) - as opposed to simply having no data there
+        /// at all (a true gap between the two grids, which is fine to cross since
+        /// there's nothing to judge it against).
+        /// </summary>
+        private bool IsDefiniteNonWalkable(Vector3 worldPosition, GridManager gridA, GridManager gridB)
+        {
+            if (CheckGrid(gridA)) return true;
+            if (gridB != gridA && CheckGrid(gridB)) return true;
+            return false;
+
+            bool CheckGrid(GridManager candidate)
+            {
+                if (candidate == null) return false;
+
+                Vector2Int cell = WorldToGridCell(candidate, worldPosition);
+                if (!candidate.IsInsideGrid(cell.x, cell.y)) return false;
+
+                var cellData = candidate.GetCell(cell.x, cell.y);
+                if (cellData == null) return false; // no data here - not a verdict either way
+
+                return !GridPathfinder.IsCellWalkable(candidate, objectManager, cell);
             }
         }
 
@@ -1137,6 +1326,8 @@ namespace GridSystem
                     worldPosition);
 
 
+            // Fallback only used if literally no walkable cell exists anywhere
+            // on the target grid - should never happen in a normal level.
             Vector2Int best =
                 approximate;
 
@@ -1166,6 +1357,20 @@ namespace GridSystem
 
                     if (cell == null)
                         continue;
+
+
+                    /*
+                     * Never bridge toward a non-walkable cell (lava, river,
+                     * a cell with a blocking Wall on it, etc.) - only
+                     * walkable cells count as a valid landing spot.
+                     */
+                    if (!GridPathfinder.IsCellWalkable(
+                        targetGrid,
+                        objectManager,
+                        new Vector2Int(x, z)))
+                    {
+                        continue;
+                    }
 
 
                     Vector3 center =
@@ -1317,17 +1522,15 @@ namespace GridSystem
 
 
                     Vector3 a =
-                        grid.GetCellCenterWorldPosition(
-                            aCell.x,
-                            aCell.y,
-                            aData.elevation);
+                        CellStandingPosition(
+                            grid,
+                            aCell);
 
 
                     Vector3 b =
-                        grid.GetCellCenterWorldPosition(
-                            bCell.x,
-                            bCell.y,
-                            bData.elevation);
+                        CellStandingPosition(
+                            grid,
+                            bCell);
 
 
                     Gizmos.DrawLine(

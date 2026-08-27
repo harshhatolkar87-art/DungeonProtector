@@ -17,7 +17,7 @@ MonoBehaviour:
   prefab: {fileID: 9082589025117750643, guid: d36104c8052be96888e5a9dca91805e7, type: 3}
   heightOffset: 1
   blocksCellForOtherObjects: 0
-  autoRemoveAfterSeconds: 3
+  autoRemoveAfterSeconds: 0
   maxHealth: 100
   moveSpeed: 3.5
   attackDamage: 15

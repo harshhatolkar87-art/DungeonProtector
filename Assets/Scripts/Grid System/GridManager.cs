@@ -111,9 +111,117 @@ namespace GridSystem
             return corner + new Vector3(cellSize * 0.5f, 0f, cellSize * 0.5f);
         }
 
+        /// <summary>
+        /// The position anything STANDING on a cell (a hero, an enemy, a placed wall)
+        /// should actually be positioned at: the tile's real rendered TOP SURFACE
+        /// (read from its collider/renderer bounds), not the tile's center. A tile
+        /// with any thickness leaves anything placed at GetCellCenterWorldPosition()
+        /// clipped halfway inside it. Falls back to the cell's center position if no
+        /// tile instance/bounds are available (e.g. an empty cell with no prefab).
+        /// This does NOT include any offset for the standing object's own pivot -
+        /// add that yourself on top if your prefab isn't pivoted at its feet.
+        /// </summary>
+        public Vector3 GetCellSurfaceWorldPosition(int x, int z)
+        {
+            var cell = GetCell(x, z);
+            int elevation = cell != null ? cell.elevation : 0;
+            Vector3 basePosition = GetCellCenterWorldPosition(x, z, elevation);
+
+            if (cell != null && cell.instance != null)
+            {
+                var view = cell.instance.GetComponent<GridCellView>();
+                if (view != null && view.TryGetWorldBounds(out Bounds bounds))
+                {
+                    return new Vector3(basePosition.x, bounds.max.y, basePosition.z);
+                }
+            }
+
+            return basePosition;
+        }
+
         public GridLayerDefinition GetLayerDefinition(GridLayerType type)
         {
             return layerDefinitions.Find(l => l != null && l.layerType == type);
+        }
+
+        /// <summary>
+        /// Checks every layer type actually in use on this grid against the Layer
+        /// Definitions list. If a cell's layer type has NO matching entry there,
+        /// GetLayerDefinition() silently returns null for it - which means Walkable,
+        /// MovementCost, and Placeable all quietly fall back to their permissive
+        /// defaults (walkable, normal speed, placeable) for those cells instead of
+        /// erroring. This makes that gap loud instead of silent. Runs automatically
+        /// after Generate Grid; also available via the right-click context menu.
+        /// </summary>
+        [ContextMenu("Validate Layer Definitions")]
+        public void ValidateLayerDefinitions()
+        {
+            var usedTypes = new HashSet<GridLayerType>();
+            foreach (var cell in cellList)
+                usedTypes.Add(cell.layerType);
+
+            bool anyMissing = false;
+
+            foreach (var type in usedTypes)
+            {
+                if (GetLayerDefinition(type) == null)
+                {
+                    anyMissing = true;
+                    Debug.LogError(
+                        $"[GridManager] '{name}': cells exist with layer type '{type}', but no GridLayerDefinition " +
+                        $"in this grid's 'Layer Definitions' list has that Layer Type set. Walkable/MovementCost/Placeable " +
+                        $"for those cells are silently defaulting to permissive (walkable, normal speed, placeable) - " +
+                        $"add a matching entry to the list, or check for a duplicate/unassigned asset if you already made one.",
+                        this);
+                }
+            }
+
+            if (!anyMissing)
+                Debug.Log($"[GridManager] '{name}': every layer type in use has a matching Layer Definition. OK.", this);
+        }
+
+        /// <summary>
+        /// Prints the ACTUAL current Walkable/MovementCost/Placeable values this
+        /// GridManager sees for every layer type in use, straight from the exact
+        /// GridLayerDefinition asset GetLayerDefinition() resolves to. Use this when
+        /// a setting "should" be working but isn't - it'll immediately reveal if
+        /// you're editing a different/duplicate asset than the one actually assigned
+        /// in this grid's Layer Definitions list.
+        /// </summary>
+        [ContextMenu("Debug: Log Layer Definition Values")]
+        public void DebugLogLayerDefinitionValues()
+        {
+            // Unconditional - if you don't see even THIS line, the method isn't
+            // running at all (check Console filter toggles, or that you right-clicked
+            // this exact GridManager component and not a different one).
+            Debug.Log($"[GridManager] '{name}': DebugLogLayerDefinitionValues() called. Cells generated: {cellList.Count}.", this);
+
+            var usedTypes = new HashSet<GridLayerType>();
+            foreach (var cell in cellList)
+                usedTypes.Add(cell.layerType);
+
+            if (usedTypes.Count == 0)
+            {
+                Debug.LogWarning($"[GridManager] '{name}': no cells generated yet - nothing to check. Click Generate Grid first.", this);
+                return;
+            }
+
+            foreach (var type in usedTypes)
+            {
+                var def = GetLayerDefinition(type);
+
+                if (def == null)
+                {
+                    Debug.LogWarning($"[GridManager] '{name}' - {type}: NO GridLayerDefinition found for this type at all.", this);
+                    continue;
+                }
+
+                Debug.Log(
+                    $"[GridManager] '{name}' - {type}: asset='{def.name}', walkable={def.walkable}, " +
+                    $"movementCost={def.movementCost}, placeable={def.placeable}, " +
+                    $"prefab={(def.prefab != null ? def.prefab.name : "NONE")}",
+                    this);
+            }
         }
 
         /// <summary>
@@ -145,6 +253,7 @@ namespace GridSystem
             }
 
             RebuildLookup();
+            ValidateLayerDefinitions();
         }
 
         /// <summary>

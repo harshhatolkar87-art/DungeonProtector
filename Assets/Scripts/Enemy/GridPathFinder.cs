@@ -3,32 +3,23 @@ using UnityEngine;
 
 namespace GridSystem
 {
-    /// <summary>
-    /// A* pathfinding for the custom dungeon grid.
-    ///
-    /// Features:
-    /// - 4-directional movement
-    /// - Terrain walkability
-    /// - Terrain movement cost
-    /// - Different climb and drop limits
-    /// - GridObjectManager obstacles
-    /// - Elevation-aware movement
-    ///
-    /// The grid itself remains 2D (X/Z), while elevation is stored
-    /// inside each GridCellData.
-    /// </summary>
     public static class GridPathfinder
     {
-        /// <summary>Why FindPath returned null - use this to debug an unexpectedly missing path.</summary>
+        // =========================================================
+        // FAILURE REASONS
+        // =========================================================
+
         public enum FailureReason
         {
             None,
             StartNotWalkable,
             GoalNotWalkable,
-            NoRouteFound // Every reachable cell was explored and the goal still wasn't found -
-                         // usually a climb/drop limit blocking every route, or a "hole" in the
-                         // generated grid (a cell with no data) splitting the area in two.
+            NoRouteFound
         }
+
+        // =========================================================
+        // PATH NODE
+        // =========================================================
 
         private class PathNode
         {
@@ -40,23 +31,22 @@ namespace GridSystem
             public float FCost => gCost + hCost;
         }
 
+        // =========================================================
+        // DIRECTIONS
+        // =========================================================
+
         private static readonly Vector2Int[] Directions =
         {
-            new Vector2Int(1, 0),   // East
-            new Vector2Int(-1, 0),  // West
-            new Vector2Int(0, 1),   // North
-            new Vector2Int(0, -1)   // South
+            new Vector2Int(1, 0),
+            new Vector2Int(-1, 0),
+            new Vector2Int(0, 1),
+            new Vector2Int(0, -1)
         };
 
-        /// <summary>
-        /// Finds a path from start to goal.
-        ///
-        /// maxClimbableElevation:
-        /// Maximum elevation difference the enemy can climb upward.
-        ///
-        /// maxDropElevation:
-        /// Maximum elevation difference the enemy can safely drop downward.
-        /// </summary>
+        // =========================================================
+        // FIND PATH
+        // =========================================================
+
         public static List<Vector2Int> FindPath(
             GridManager grid,
             Vector2Int start,
@@ -65,13 +55,20 @@ namespace GridSystem
             int maxClimbableElevation = 1,
             int maxDropElevation = 1)
         {
-            return FindPath(grid, start, goal, out _, objectManager, maxClimbableElevation, maxDropElevation);
+            return FindPath(
+                grid,
+                start,
+                goal,
+                out _,
+                objectManager,
+                maxClimbableElevation,
+                maxDropElevation);
         }
 
-        /// <summary>
-        /// Same as FindPath, but also reports WHY it failed via <paramref name="failureReason"/>
-        /// when it returns null - use this when troubleshooting an unexpectedly missing path.
-        /// </summary>
+        // =========================================================
+        // FIND PATH WITH FAILURE REASON
+        // =========================================================
+
         public static List<Vector2Int> FindPath(
             GridManager grid,
             Vector2Int start,
@@ -81,172 +78,344 @@ namespace GridSystem
             int maxClimbableElevation = 1,
             int maxDropElevation = 1)
         {
-            failureReason = FailureReason.None;
+            failureReason =
+                FailureReason.None;
+
+            // -----------------------------------------------------
+            // VALID GRID
+            // -----------------------------------------------------
 
             if (grid == null)
                 return null;
 
-            if (!IsWalkable(grid, objectManager, start))
+            // -----------------------------------------------------
+            // START WALKABILITY
+            // -----------------------------------------------------
+
+            if (!IsWalkable(
+                    grid,
+                    objectManager,
+                    start))
             {
-                failureReason = FailureReason.StartNotWalkable;
+                failureReason =
+                    FailureReason.StartNotWalkable;
+
                 return null;
             }
 
-            if (!IsWalkable(grid, objectManager, goal))
+            // -----------------------------------------------------
+            // GOAL WALKABILITY
+            // -----------------------------------------------------
+
+            if (!IsWalkable(
+                    grid,
+                    objectManager,
+                    goal))
             {
-                failureReason = FailureReason.GoalNotWalkable;
+                failureReason =
+                    FailureReason.GoalNotWalkable;
+
                 return null;
             }
+
+            // -----------------------------------------------------
+            // ALREADY THERE
+            // -----------------------------------------------------
 
             if (start == goal)
             {
-                return new List<Vector2Int> { start };
+                return new List<Vector2Int>
+                {
+                    start
+                };
             }
 
-            var openSet = new List<PathNode>();
-            var allNodes = new Dictionary<Vector2Int, PathNode>();
-            var closedSet = new HashSet<Vector2Int>();
+            // -----------------------------------------------------
+            // A* COLLECTIONS
+            // -----------------------------------------------------
 
-            PathNode startNode = new PathNode
-            {
-                position = start,
-                gCost = 0f,
-                hCost = Heuristic(start, goal),
-                parent = null
-            };
+            var openSet =
+                new List<PathNode>();
+
+            var allNodes =
+                new Dictionary<
+                    Vector2Int,
+                    PathNode>();
+
+            var closedSet =
+                new HashSet<Vector2Int>();
+
+            // -----------------------------------------------------
+            // START NODE
+            // -----------------------------------------------------
+
+            PathNode startNode =
+                new PathNode
+                {
+                    position = start,
+                    gCost = 0f,
+                    hCost = Heuristic(
+                        start,
+                        goal),
+                    parent = null
+                };
 
             openSet.Add(startNode);
-            allNodes[start] = startNode;
+
+            allNodes[start] =
+                startNode;
+
+            // =====================================================
+            // A* LOOP
+            // =====================================================
 
             while (openSet.Count > 0)
             {
-                PathNode current = GetLowestCostNode(openSet);
+                PathNode current =
+                    GetLowestCostNode(
+                        openSet);
+
+                // -------------------------------------------------
+                // GOAL REACHED
+                // -------------------------------------------------
 
                 if (current.position == goal)
-                    return ReconstructPath(current);
+                {
+                    return ReconstructPath(
+                        current);
+                }
 
                 openSet.Remove(current);
-                closedSet.Add(current.position);
 
-                foreach (Vector2Int direction in Directions)
+                closedSet.Add(
+                    current.position);
+
+                // -------------------------------------------------
+                // CHECK NEIGHBOURS
+                // -------------------------------------------------
+
+                foreach (Vector2Int direction
+                         in Directions)
                 {
-                    Vector2Int neighbourPosition =
-                        current.position + direction;
+                    Vector2Int neighbour =
+                        current.position +
+                        direction;
 
-                    if (closedSet.Contains(neighbourPosition))
-                        continue;
+                    // ---------------------------------------------
+                    // ALREADY PROCESSED
+                    // ---------------------------------------------
 
-                    /*
-                     * This is the important part.
-                     *
-                     * Instead of simply asking whether the neighbour
-                     * is walkable, we ask whether the enemy can actually
-                     * MOVE from the current cell to that neighbour.
-                     */
-                    if (!CanMoveBetween(
-                        grid,
-                        objectManager,
-                        current.position,
-                        neighbourPosition,
-                        maxClimbableElevation,
-                        maxDropElevation))
+                    if (closedSet.Contains(
+                            neighbour))
                     {
                         continue;
                     }
 
+                    // ---------------------------------------------
+                    // MOVEMENT VALIDATION
+                    // ---------------------------------------------
+
+                    if (!CanMoveBetween(
+                            grid,
+                            objectManager,
+                            current.position,
+                            neighbour,
+                            maxClimbableElevation,
+                            maxDropElevation))
+                    {
+                        continue;
+                    }
+
+                    // ---------------------------------------------
+                    // GET CELL
+                    // ---------------------------------------------
+
                     GridCellData neighbourCell =
                         grid.GetCell(
-                            neighbourPosition.x,
-                            neighbourPosition.y);
+                            neighbour.x,
+                            neighbour.y);
 
-                    GridLayerDefinition layerDefinition =
+                    if (neighbourCell == null)
+                        continue;
+
+                    // ---------------------------------------------
+                    // MOVEMENT COST
+                    // ---------------------------------------------
+
+                    GridLayerDefinition layer =
                         grid.GetLayerDefinition(
                             neighbourCell.layerType);
 
                     float movementCost = 1f;
 
-                    if (layerDefinition != null)
+                    if (layer != null)
                     {
                         movementCost =
                             Mathf.Max(
                                 0.01f,
-                                layerDefinition.movementCost);
+                                layer.movementCost);
                     }
+
+                    // ---------------------------------------------
+                    // NEW G COST
+                    // ---------------------------------------------
 
                     float tentativeG =
-                        current.gCost + movementCost;
+                        current.gCost +
+                        movementCost;
+
+                    // ---------------------------------------------
+                    // GET / CREATE NODE
+                    // ---------------------------------------------
 
                     if (!allNodes.TryGetValue(
-                        neighbourPosition,
-                        out PathNode neighbourNode))
+                            neighbour,
+                            out PathNode node))
                     {
-                        neighbourNode = new PathNode
-                        {
-                            position = neighbourPosition,
-                            gCost = float.MaxValue,
-                            hCost = Heuristic(
-                                neighbourPosition,
-                                goal),
-                            parent = null
-                        };
+                        node =
+                            new PathNode
+                            {
+                                position = neighbour,
+
+                                gCost =
+                                    float.MaxValue,
+
+                                hCost =
+                                    Heuristic(
+                                        neighbour,
+                                        goal),
+
+                                parent = null
+                            };
 
                         allNodes.Add(
-                            neighbourPosition,
-                            neighbourNode);
+                            neighbour,
+                            node);
                     }
 
-                    if (tentativeG < neighbourNode.gCost)
-                    {
-                        neighbourNode.gCost = tentativeG;
-                        neighbourNode.parent = current;
+                    // ---------------------------------------------
+                    // BETTER PATH FOUND
+                    // ---------------------------------------------
 
-                        if (!openSet.Contains(neighbourNode))
+                    if (tentativeG <
+                        node.gCost)
+                    {
+                        node.gCost =
+                            tentativeG;
+
+                        node.parent =
+                            current;
+
+                        if (!openSet.Contains(
+                                node))
                         {
-                            openSet.Add(neighbourNode);
+                            openSet.Add(node);
                         }
                     }
                 }
             }
 
-            // No path exists - every reachable cell was explored (recorded in closedSet)
-            // without ever reaching the goal.
-            failureReason = FailureReason.NoRouteFound;
+            // =====================================================
+            // NO PATH
+            // =====================================================
+
+            failureReason =
+                FailureReason.NoRouteFound;
+
             return null;
         }
 
-        // ---------------------------------------------------------
-        // NODE SELECTION
-        // ---------------------------------------------------------
+        // =========================================================
+        // LOWEST F COST
+        // =========================================================
 
         private static PathNode GetLowestCostNode(
             List<PathNode> openSet)
         {
-            PathNode best = openSet[0];
+            PathNode best =
+                openSet[0];
 
-            for (int i = 1; i < openSet.Count; i++)
+            for (int i = 1;
+                 i < openSet.Count;
+                 i++)
             {
-                PathNode candidate = openSet[i];
+                PathNode candidate =
+                    openSet[i];
 
-                if (candidate.FCost < best.FCost)
+                // -------------------------------------------------
+                // LOWEST F COST
+                // -------------------------------------------------
+
+                if (candidate.FCost <
+                    best.FCost)
                 {
-                    best = candidate;
+                    best =
+                        candidate;
                 }
+
+                // -------------------------------------------------
+                // F COST TIE
+                // -------------------------------------------------
+
                 else if (
                     Mathf.Approximately(
                         candidate.FCost,
-                        best.FCost) &&
-                    candidate.hCost < best.hCost)
+                        best.FCost))
                 {
-                    best = candidate;
+                    // ---------------------------------------------
+                    // LOWEST H COST
+                    // ---------------------------------------------
+
+                    if (candidate.hCost <
+                        best.hCost)
+                    {
+                        best =
+                            candidate;
+                    }
+
+                    // ---------------------------------------------
+                    // H COST TIE
+                    // ---------------------------------------------
+
+                    else if (
+                        Mathf.Approximately(
+                            candidate.hCost,
+                            best.hCost))
+                    {
+                        // -----------------------------------------
+                        // X TIE BREAK
+                        // -----------------------------------------
+
+                        if (candidate.position.x <
+                            best.position.x)
+                        {
+                            best =
+                                candidate;
+                        }
+
+                        // -----------------------------------------
+                        // Z TIE BREAK
+                        // -----------------------------------------
+
+                        else if (
+                            candidate.position.x ==
+                            best.position.x &&
+                            candidate.position.y <
+                            best.position.y)
+                        {
+                            best =
+                                candidate;
+                        }
+                    }
                 }
             }
 
             return best;
         }
 
-        // ---------------------------------------------------------
-        // MOVEMENT VALIDATION
-        // ---------------------------------------------------------
+        // =========================================================
+        // CAN MOVE BETWEEN CELLS
+        // =========================================================
 
         private static bool CanMoveBetween(
             GridManager grid,
@@ -256,71 +425,97 @@ namespace GridSystem
             int maxClimb,
             int maxDrop)
         {
-            if (!grid.IsInsideGrid(to.x, to.y))
-                return false;
+            // -----------------------------------------------------
+            // TARGET INSIDE GRID
+            // -----------------------------------------------------
 
-            GridCellData fromCell =
-                grid.GetCell(from.x, from.y);
-
-            GridCellData toCell =
-                grid.GetCell(to.x, to.y);
-
-            if (fromCell == null || toCell == null)
-                return false;
-
-            if (!IsWalkable(
-                grid,
-                objectManager,
-                to))
+            if (!grid.IsInsideGrid(
+                    to.x,
+                    to.y))
             {
                 return false;
             }
 
-            int elevationDifference =
+            // -----------------------------------------------------
+            // GET CELLS
+            // -----------------------------------------------------
+
+            GridCellData fromCell =
+                grid.GetCell(
+                    from.x,
+                    from.y);
+
+            GridCellData toCell =
+                grid.GetCell(
+                    to.x,
+                    to.y);
+
+            if (fromCell == null ||
+                toCell == null)
+            {
+                return false;
+            }
+
+            // -----------------------------------------------------
+            // TARGET MUST BE WALKABLE
+            // -----------------------------------------------------
+
+            if (!IsWalkable(
+                    grid,
+                    objectManager,
+                    to))
+            {
+                return false;
+            }
+
+            // -----------------------------------------------------
+            // ELEVATION
+            // -----------------------------------------------------
+
+            int difference =
                 toCell.elevation -
                 fromCell.elevation;
 
-            /*
-             * Going UP
-             *
-             * Example:
-             *
-             * 0 -> 1 = allowed
-             * 0 -> 2 = not allowed if maxClimb = 1
-             */
-            if (elevationDifference > maxClimb)
+            // -----------------------------------------------------
+            // TOO HIGH
+            // -----------------------------------------------------
+
+            if (difference > maxClimb)
                 return false;
 
-            /*
-             * Going DOWN
-             *
-             * Example:
-             *
-             * 2 -> 1 = allowed
-             * 2 -> 0 = allowed if maxDrop = 2
-             * 3 -> 0 = blocked if maxDrop = 2
-             */
-            if (elevationDifference < -maxDrop)
+            // -----------------------------------------------------
+            // TOO LOW
+            // -----------------------------------------------------
+
+            if (difference < -maxDrop)
                 return false;
 
             return true;
         }
 
-        // ---------------------------------------------------------
+        // =========================================================
         // WALKABILITY
-        // ---------------------------------------------------------
+        // =========================================================
 
         private static bool IsWalkable(
             GridManager grid,
             GridObjectManager objectManager,
             Vector2Int position)
         {
+            // -----------------------------------------------------
+            // INSIDE GRID
+            // -----------------------------------------------------
+
             if (!grid.IsInsideGrid(
-                position.x,
-                position.y))
+                    position.x,
+                    position.y))
             {
                 return false;
             }
+
+            // -----------------------------------------------------
+            // GET CELL
+            // -----------------------------------------------------
 
             GridCellData cell =
                 grid.GetCell(
@@ -330,24 +525,27 @@ namespace GridSystem
             if (cell == null)
                 return false;
 
-            GridLayerDefinition layerDefinition =
+            // -----------------------------------------------------
+            // LAYER WALKABILITY
+            // -----------------------------------------------------
+
+            GridLayerDefinition layer =
                 grid.GetLayerDefinition(
                     cell.layerType);
 
-            if (layerDefinition != null &&
-                !layerDefinition.walkable)
+            if (layer != null &&
+                !layer.walkable)
             {
                 return false;
             }
 
-            /*
-             * Check placed objects.
-             *
-             * Walls, rocks, etc. can block movement.
-             */
+            // -----------------------------------------------------
+            // OBJECT BLOCKING
+            // -----------------------------------------------------
+
             if (objectManager != null)
             {
-                var placed =
+                PlacedObjectData placed =
                     objectManager.GetObjectAt(
                         grid,
                         position.x,
@@ -364,42 +562,56 @@ namespace GridSystem
             return true;
         }
 
-        /// <summary>Public diagnostic wrapper - lets calling code check a single cell's walkability directly.</summary>
-        public static bool IsCellWalkable(GridManager grid, GridObjectManager objectManager, Vector2Int position)
+        // =========================================================
+        // PUBLIC WALKABILITY CHECK
+        // =========================================================
+
+        public static bool IsCellWalkable(
+            GridManager grid,
+            GridObjectManager objectManager,
+            Vector2Int position)
         {
-            if (grid == null) return false;
-            return IsWalkable(grid, objectManager, position);
+            if (grid == null)
+                return false;
+
+            return IsWalkable(
+                grid,
+                objectManager,
+                position);
         }
 
-        // ---------------------------------------------------------
+        // =========================================================
         // HEURISTIC
-        // ---------------------------------------------------------
+        // =========================================================
 
         private static float Heuristic(
             Vector2Int a,
             Vector2Int b)
         {
-            /*
-             * Manhattan distance because we only allow
-             * 4-directional movement.
-             */
-            return Mathf.Abs(a.x - b.x) +
-                   Mathf.Abs(a.y - b.y);
+            return Mathf.Abs(
+                       a.x - b.x)
+                   +
+                   Mathf.Abs(
+                       a.y - b.y);
         }
 
-        // ---------------------------------------------------------
-        // PATH RECONSTRUCTION
-        // ---------------------------------------------------------
+        // =========================================================
+        // RECONSTRUCT PATH
+        // =========================================================
 
         private static List<Vector2Int> ReconstructPath(
             PathNode node)
         {
-            var path = new List<Vector2Int>();
+            var path =
+                new List<Vector2Int>();
 
             while (node != null)
             {
-                path.Add(node.position);
-                node = node.parent;
+                path.Add(
+                    node.position);
+
+                node =
+                    node.parent;
             }
 
             path.Reverse();
