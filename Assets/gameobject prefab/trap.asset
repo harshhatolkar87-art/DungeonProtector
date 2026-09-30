@@ -14,11 +14,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GridSystem.TrapDefinition
   displayName: 
   icon: {fileID: 0}
+  goldCost: 100
   prefab: {fileID: 1521845280026051170, guid: fe5f8245a2997b76391b3cddaeaaa1a7, type: 3}
   heightOffset: 0
   blocksCellForOtherObjects: 1
   autoRemoveAfterSeconds: 0
-  damage: 100
+  damage: 10
   triggerCooldown: 1
   destroyAfterTrigger: 1
   isHiddenUntilTriggered: 1

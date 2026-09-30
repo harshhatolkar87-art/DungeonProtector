@@ -127,23 +127,20 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: dc23b503391c429238e3c7a1e390908a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GridSystem.HeroAI
-  grids:
-  - {fileID: 0}
-  - {fileID: 0}
-  - {fileID: 0}
-  objectManager: {fileID: 0}
-  allowDirectMovementAcrossGrids: 0
+  targetEnemy: {fileID: 0}
   automaticallyFindEnemy: 1
-  targetSearchInterval: 1
+  enemySearchRange: Infinity
   moveSpeed: 3
   maxClimbableElevation: 1
   maxDropElevation: 2
   waypointReachedThreshold: 0.05
+  attackDistance: 1.5
   agentHeightOffset: 0
+  repathInterval: 0.25
+  repathWhenEnemyChangesCell: 1
   rotateTowardsMovement: 1
   rotationSpeedDegrees: 540
-  repathInterval: 1
-  repathWhenBlocked: 1
+  useStuckDetection: 1
   stuckCheckTime: 1.5
   minimumMovementWhileMoving: 0.05
   debugLogging: 1

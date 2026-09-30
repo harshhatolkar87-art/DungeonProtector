@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -18,7 +17,11 @@ namespace GridSystem
     /// 6. Loot the chest and destroy it.
     /// 7. Find the closest remaining chest.
     ///
-    /// Multiple grids are supported.
+    /// Multiple grids are supported. Grid-to-grid transitions are walked at normal
+    /// speed (not an instant teleport): the enemy paths to the local "jump-off"
+    /// cell via A*, then physically walks across the gap to the matching cell on
+    /// the other grid, and only THEN switches CurrentGrid and resumes real
+    /// pathfinding there.
     /// </summary>
     public class EnemyAI : MonoBehaviour
     {
@@ -31,6 +34,7 @@ namespace GridSystem
             MovingToHero,
             MovingToChest,
             MovingToGridTransition,
+            CrossingGridGap,
             WaitingAtChest,
             NoPath
         }
@@ -203,6 +207,7 @@ namespace GridSystem
         private int pathIndex;
 
         private float repathTimer;
+        private float heroRepathInterval = 1f;
 
         private float waitTimer;
 
@@ -211,6 +216,8 @@ namespace GridSystem
         private Vector3 lastPosition;
 
         private float autoPivotToFeetOffset;
+
+        private float lastSteerAngle;
 
         // =========================================================
         // HERO TRACKING
@@ -232,6 +239,9 @@ namespace GridSystem
 
         private bool hasGridTransition;
 
+        private PlacedObjectData unreachableHero;
+private float unreachableHeroCooldown;
+
         // =========================================================
         // START
         // =========================================================
@@ -243,6 +253,16 @@ namespace GridSystem
 
             autoPivotToFeetOffset =
                 ComputePivotToFeetOffset();
+
+if (objectManager == null)
+{
+    objectManager = FindFirstObjectByType<GridObjectManager>();
+
+    if (objectManager == null && debugLogging)
+    {
+        Debug.LogWarning($"[EnemyAI] '{name}' has no Object Manager assigned and none found in the scene - Walls and other blocking objects will be ignored.", this);
+    }
+}
 
             CurrentGrid =
                 DetermineCurrentGrid();
@@ -258,6 +278,11 @@ namespace GridSystem
 
         private void Update()
         {
+
+            if (unreachableHeroCooldown > 0f)
+    unreachableHeroCooldown -= Time.deltaTime;
+
+
             switch (state)
             {
                 case State.MovingToHero:
@@ -270,6 +295,10 @@ namespace GridSystem
 
                 case State.MovingToGridTransition:
                     UpdateMovingToGridTransition();
+                    break;
+
+                case State.CrossingGridGap:
+                    UpdateCrossingGridGap();
                     break;
 
                 case State.WaitingAtChest:
@@ -351,8 +380,7 @@ namespace GridSystem
         {
             PlacedObjectData closest = null;
 
-            float bestDistanceSqr =
-                range * range;
+          float bestDistanceSqr = float.MaxValue;
 
             foreach (PlacedObjectData data
                      in objectManager.GetObjectsOfType(
@@ -369,6 +397,9 @@ namespace GridSystem
 
                 if (!IsGridAllowed(data.grid))
                     continue;
+
+                if (data == unreachableHero && unreachableHeroCooldown > 0f)
+    continue;
 
                 float distance =
                     (data.instance.transform.position -
@@ -409,6 +440,9 @@ namespace GridSystem
 
                 if (!IsGridAllowed(data.grid))
                     continue;
+
+                if (data == unreachableHero && unreachableHeroCooldown > 0f)
+    continue;
 
                 float distance =
                     (data.instance.transform.position -
@@ -457,94 +491,35 @@ namespace GridSystem
         // HERO UPDATE
         // =========================================================
 
-        private void UpdateMovingToHero()
-        {
-            if (CurrentHeroTarget == null ||
-                CurrentHeroTarget.instance == null)
-            {
-                CurrentHeroTarget = null;
-                FindBestTarget();
-                return;
-            }
+     private void UpdateMovingToHero()
+{
+    if (CurrentHeroTarget == null ||
+        CurrentHeroTarget.instance == null)
+    {
+        CurrentHeroTarget = null;
+        FindBestTarget();
+        return;
+    }
 
-            repathTimer -=
-                Time.deltaTime;
+    repathTimer -= Time.deltaTime;
 
-            if (repathTimer <= 0f)
-            {
-                repathTimer =
-                    repathInterval;
+    if (repathTimer <= 0f)
+    {
+        repathTimer = heroRepathInterval;
 
-                PlacedObjectData betterHero =
-                    FindHighestPriorityHero();
+        // Always recalculate the path to the hero.
+        // This also handles walls appearing on the current path.
+        RecalculateHeroPath();
 
-                if (betterHero != null &&
-                    betterHero != CurrentHeroTarget)
-                {
-                    StartFollowingHero(
-                        betterHero);
+        // RecalculateHeroPath can change the state to:
+        // MovingToGridTransition, CrossingGridGap, NoPath, etc.
+        if (state != State.MovingToHero)
+            return;
+    }
 
-                    return;
-                }
-
-                if (!IsCurrentHeroStillInRange())
-                {
-                    CurrentHeroTarget = null;
-
-                    hasLastHeroTargetCell =
-                        false;
-
-                    FindBestTarget();
-
-                    return;
-                }
-
-                GridManager heroGrid =
-                    GetHeroGrid();
-
-                if (heroGrid != null &&
-                    heroGrid == CurrentGrid)
-                {
-                    Vector2Int heroCell =
-                        WorldToGridCell(
-                            heroGrid,
-                            CurrentHeroTarget.instance.transform.position);
-
-                    if (!hasLastHeroTargetCell ||
-                        heroCell != lastHeroTargetCell)
-                    {
-                        lastHeroTargetCell =
-                            heroCell;
-
-                        hasLastHeroTargetCell =
-                            true;
-
-                        RecalculateHeroPath();
-                    }
-                    else if (
-                        currentPath == null ||
-                        pathIndex >= currentPath.Count)
-                    {
-                        RecalculateHeroPath();
-                    }
-                    else if (
-                        repathWhenBlocked &&
-                        !CurrentPathStillValid())
-                    {
-                        RecalculateHeroPath();
-                    }
-                }
-                else
-                {
-                    RecalculateHeroPath();
-                }
-            }
-
-            FollowCurrentPath();
-
-            CheckIfStuck();
-        }
-
+    FollowCurrentPath();
+    CheckIfStuck();
+}
         // =========================================================
         // HERO GRID
         // =========================================================
@@ -611,6 +586,203 @@ namespace GridSystem
 
             return -1f;
         }
+
+
+private Vector2Int FindClosestCellOnGrid(
+    GridManager targetGrid,
+    Vector3 worldPosition)
+{
+    Vector2Int approximate =
+        WorldToGridCell(
+            targetGrid,
+            worldPosition);
+
+    Vector2Int best = approximate;
+
+    float bestDistance = float.MaxValue;
+
+    for (int x = 0; x < targetGrid.width; x++)
+    {
+        for (int z = 0; z < targetGrid.height; z++)
+        {
+            GridCellData cell =
+                targetGrid.GetCell(x, z);
+
+            if (cell == null)
+                continue;
+
+            // Only use cells that the enemy can actually walk onto.
+            if (!GridPathfinder.IsCellWalkable(
+                    targetGrid,
+                    objectManager,
+                    new Vector2Int(x, z)))
+            {
+                continue;
+            }
+
+            Vector3 center =
+                targetGrid.GetCellCenterWorldPosition(
+                    x,
+                    z,
+                    cell.elevation);
+
+            float distance =
+                (worldPosition - center).sqrMagnitude;
+
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+
+                best =
+                    new Vector2Int(x, z);
+            }
+        }
+    }
+
+    return best;
+}
+
+
+private bool IsDefiniteNonWalkable(
+    Vector3 worldPosition,
+    GridManager gridA,
+    GridManager gridB)
+{
+    if (CheckGrid(gridA))
+        return true;
+
+    if (gridB != gridA && CheckGrid(gridB))
+        return true;
+
+    return false;
+
+    bool CheckGrid(GridManager candidate)
+    {
+        if (candidate == null)
+            return false;
+
+        Vector2Int cell =
+            WorldToGridCell(
+                candidate,
+                worldPosition);
+
+        if (!candidate.IsInsideGrid(cell.x, cell.y))
+            return false;
+
+        GridCellData cellData =
+            candidate.GetCell(cell.x, cell.y);
+
+        if (cellData == null)
+            return false;
+
+        return !GridPathfinder.IsCellWalkable(
+            candidate,
+            objectManager,
+            cell);
+    }
+}
+
+
+
+
+private Vector3 ComputeSteeredStep(
+    Vector3 currentPosition,
+    Vector3 targetPosition,
+    float stepDistance,
+    GridManager gridA,
+    GridManager gridB)
+{
+    Vector3 toTarget =
+        targetPosition - currentPosition;
+
+    toTarget.y = 0f;
+
+    if (toTarget.sqrMagnitude < 0.0001f)
+        return currentPosition;
+
+    Vector3 direction =
+        toTarget.normalized;
+
+    float[] angleOffsets =
+    {
+        0f, 20f, -20f,
+        40f, -40f,
+        60f, -60f,
+        80f, -80f,
+        100f, -100f,
+        120f, -120f,
+        140f, -140f,
+        160f, -160f
+    };
+
+    bool foundAny = false;
+
+    float bestAngle = 0f;
+    Vector3 bestPos = currentPosition;
+    float bestDistance = float.MaxValue;
+
+    bool persistedValid = false;
+    Vector3 persistedPos = currentPosition;
+    float persistedDistance = float.MaxValue;
+
+    foreach (float angle in angleOffsets)
+    {
+        Vector3 candidateDir =
+            Quaternion.Euler(0f, angle, 0f) * direction;
+
+        Vector3 candidatePos =
+            currentPosition +
+            candidateDir * stepDistance;
+
+        candidatePos.y = targetPosition.y;
+
+        if (IsDefiniteNonWalkable(
+                candidatePos,
+                gridA,
+                gridB))
+        {
+            continue;
+        }
+
+        foundAny = true;
+
+        float distance =
+            Vector3.Distance(
+                candidatePos,
+                targetPosition);
+
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            bestPos = candidatePos;
+            bestAngle = angle;
+        }
+
+        if (Mathf.Approximately(
+                angle,
+                lastSteerAngle))
+        {
+            persistedValid = true;
+            persistedDistance = distance;
+            persistedPos = candidatePos;
+        }
+    }
+
+    if (!foundAny)
+        return currentPosition;
+
+    if (persistedValid &&
+        persistedDistance <=
+        bestDistance + stepDistance * 0.5f)
+    {
+        return persistedPos;
+    }
+
+    lastSteerAngle = bestAngle;
+
+    return bestPos;
+}
+
 
         // =========================================================
         // HERO PATH
@@ -685,8 +857,11 @@ namespace GridSystem
                         this);
                 }
 
-                SetNoPath();
-                return;
+                unreachableHero = CurrentHeroTarget;
+unreachableHeroCooldown = 2f;
+
+FindAndPathToClosestChest();
+return;
             }
 
             /*
@@ -696,14 +871,11 @@ namespace GridSystem
              *
              * Instead find a legal grid transition.
              */
-            if (TryCreateGridTransition(
-                    heroGrid,
-                    CurrentHeroTarget.instance.transform.position))
-            {
-                return;
-            }
-
-            SetNoPath();
+           if (heroGrid != CurrentGrid)
+{
+    MoveTowardHeroGrid(heroGrid);
+    return;
+}
         }
 
         // =========================================================
@@ -878,11 +1050,6 @@ namespace GridSystem
                     CurrentGrid,
                     transform.position);
 
-            Vector2Int targetCell =
-                WorldToGridCell(
-                    targetGrid,
-                    targetWorldPosition);
-
             /*
              * Find closest pair of walkable cells:
              *
@@ -943,14 +1110,17 @@ namespace GridSystem
 
             hasGridTransition = true;
 
+            if (chestTarget != null)
+                CurrentChestTarget =
+                    chestTarget;
+
             /*
-             * If already at transition cell, switch grid now.
+             * If already at the transition cell, start walking across
+             * the gap immediately - never teleport, even in this case.
              */
             if (path.Count == 0)
             {
-                CompleteGridTransition(
-                    targetWorldPosition,
-                    chestTarget);
+                BeginCrossingGridGap();
 
                 return true;
             }
@@ -959,10 +1129,6 @@ namespace GridSystem
                 path;
 
             pathIndex = 0;
-
-            if (chestTarget != null)
-                CurrentChestTarget =
-                    chestTarget;
 
             state =
                 State.MovingToGridTransition;
@@ -1070,7 +1236,7 @@ namespace GridSystem
         }
 
         // =========================================================
-        // UPDATE GRID TRANSITION
+        // UPDATE GRID TRANSITION (walk to local jump-off cell)
         // =========================================================
 
         private void UpdateMovingToGridTransition()
@@ -1081,20 +1247,16 @@ namespace GridSystem
             PlacedObjectData hero =
                 FindHighestPriorityHero();
 
-            if (hero != null)
-            {
-                StartFollowingHero(hero);
-                return;
-            }
+           if (hero != null && hero != CurrentHeroTarget)
+{
+    StartFollowingHero(hero);
+    return;
+}
 
             if (currentPath == null ||
                 pathIndex >= currentPath.Count)
             {
-                CompleteGridTransition(
-                    CurrentChestTarget != null
-                        ? CurrentChestTarget.transform.position
-                        : transform.position,
-                    CurrentChestTarget);
+                BeginCrossingGridGap();
 
                 return;
             }
@@ -1119,11 +1281,7 @@ namespace GridSystem
 
                 if (pathIndex >= currentPath.Count)
                 {
-                    CompleteGridTransition(
-                        CurrentChestTarget != null
-                            ? CurrentChestTarget.transform.position
-                            : transform.position,
-                        CurrentChestTarget);
+                    BeginCrossingGridGap();
                 }
             }
 
@@ -1131,31 +1289,82 @@ namespace GridSystem
         }
 
         // =========================================================
-        // COMPLETE GRID TRANSITION
+        // BEGIN CROSSING THE GAP
         // =========================================================
 
-        private void CompleteGridTransition(
-            Vector3 finalTarget,
-            TreasureChest chestTarget)
+        private void BeginCrossingGridGap()
         {
-            if (!hasGridTransition)
+            currentPath = null;
+            pathIndex = 0;
+
+            stuckTimer = 0f;
+            lastPosition = transform.position;
+
+            state = State.CrossingGridGap;
+        }
+
+        // =========================================================
+        // UPDATE CROSSING THE GAP (walk at normal speed, no teleport)
+        // =========================================================
+
+        private void UpdateCrossingGridGap()
+        {
+            /*
+             * Hero gets priority even mid-crossing.
+             */
+            PlacedObjectData hero =
+                FindHighestPriorityHero();
+
+           if (hero != null && hero != CurrentHeroTarget)
+{
+    StartFollowingHero(hero);
+    return;
+}
+
+            if (!hasGridTransition ||
+                transitionTargetGrid == null)
             {
                 SetNoPath();
                 return;
             }
 
-            /*
-             * Move to the target grid's transition cell.
-             *
-             * This is the ONLY cross-grid movement.
-             */
-            Vector3 targetCellPosition =
+            Vector3 targetPosition =
                 CellToWorldPosition(
                     transitionTargetGrid,
                     transitionTargetCell);
 
-            transform.position =
-                targetCellPosition;
+            /*
+             * Still physically walking - CurrentGrid is still the OLD
+             * grid at this point (movement cost/rotation use it), and
+             * only switches once the walk across the gap is complete.
+             */
+            MoveTowardsPosition(
+                targetPosition);
+
+            if (Vector3.Distance(
+                    transform.position,
+                    targetPosition)
+                <= waypointReachedThreshold)
+            {
+                FinishGridTransition();
+                return;
+            }
+
+            CheckIfStuck();
+        }
+
+        // =========================================================
+        // FINISH GRID TRANSITION (switch grid, resume real pathing)
+        // =========================================================
+
+        private void FinishGridTransition()
+        {
+            if (!hasGridTransition ||
+                transitionTargetGrid == null)
+            {
+                SetNoPath();
+                return;
+            }
 
             CurrentGrid =
                 transitionTargetGrid;
@@ -1171,11 +1380,11 @@ namespace GridSystem
              * If we were travelling to a chest,
              * continue A* on the new grid.
              */
+            TreasureChest chestTarget =
+                CurrentChestTarget;
+
             if (chestTarget != null)
             {
-                CurrentChestTarget =
-                    chestTarget;
-
                 Vector2Int start =
                     transitionTargetCell;
 
@@ -1423,6 +1632,63 @@ namespace GridSystem
         // WAITING
         // =========================================================
 
+private void MoveTowardHeroGrid(GridManager heroGrid)
+{
+    if (heroGrid == null)
+    {
+        SetNoPath();
+        return;
+    }
+
+    Vector2Int closestCell =
+        FindClosestCellOnGrid(
+            heroGrid,
+            transform.position);
+
+    GridCellData cell =
+        heroGrid.GetCell(
+            closestCell.x,
+            closestCell.y);
+
+    if (cell == null)
+    {
+        SetNoPath();
+        return;
+    }
+
+    Vector3 targetPosition =
+        GetCellSurfacePosition(
+            heroGrid,
+            closestCell);
+
+    Vector3 nextPosition =
+        ComputeSteeredStep(
+            transform.position,
+            targetPosition,
+            moveSpeed * Time.deltaTime,
+            CurrentGrid,
+            heroGrid);
+
+    RotateTowards(targetPosition);
+
+    transform.position = nextPosition;
+
+    GridManager currentGrid =
+        FindGridAtWorldPosition(
+            transform.position);
+
+    if (currentGrid == heroGrid)
+    {
+        CurrentGrid = heroGrid;
+
+        currentPath = null;
+        pathIndex = 0;
+
+        RecalculateHeroPath();
+    }
+}
+
+
         private void UpdateWaiting()
         {
             /*
@@ -1638,6 +1904,31 @@ namespace GridSystem
 
                 lastPosition =
                     transform.position;
+
+                if (state == State.CrossingGridGap)
+                {
+                    /*
+                     * Stuck mid-crossing (e.g. the gap itself is blocked
+                     * some other way) - abandon this transition attempt.
+                     */
+                    hasGridTransition = false;
+
+                    if (CurrentHeroTarget != null)
+                    {
+                        hasLastHeroTargetCell = false;
+                        RecalculateHeroPath();
+                    }
+                    else if (CurrentChestTarget != null)
+                    {
+                        FindAndPathToClosestChest(CurrentChestTarget);
+                    }
+                    else
+                    {
+                        FindBestTarget();
+                    }
+
+                    return;
+                }
 
                 if (CurrentHeroTarget != null)
                 {
@@ -2120,7 +2411,9 @@ namespace GridSystem
                 transitionTargetGrid != null)
             {
                 Gizmos.color =
-                    Color.magenta;
+                    state == State.CrossingGridGap
+                        ? Color.white
+                        : Color.magenta;
 
                 Vector3 a =
                     CellToWorldPosition(

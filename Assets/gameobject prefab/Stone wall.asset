@@ -14,8 +14,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GridSystem.WallDefinition
   displayName: wall
   icon: {fileID: 0}
+  goldCost: 10
   prefab: {fileID: 2037047490479495882, guid: 1fda6b72bb8cc3100938a59fcffac5ef, type: 3}
-  heightOffset: 1
+  heightOffset: 0.5
   blocksCellForOtherObjects: 1
   autoRemoveAfterSeconds: 0
   maxHealth: 100
