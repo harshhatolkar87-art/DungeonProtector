@@ -44,7 +44,11 @@ namespace GridSystem
             "Use Infinity to search the whole scene.")]
         public float enemySearchRange = Mathf.Infinity;
 
+        [Header("Melee Attack")]
+[SerializeField] private int attackDamage = 15;
+[SerializeField] private float attackCooldown = 1f;
 
+private float attackTimer = 0f;
         // =========================================================
         // GRID
         // =========================================================
@@ -1123,51 +1127,65 @@ namespace GridSystem
         // =========================================================
 
         private void UpdateAttacking()
-        {
-            if (targetEnemy == null)
-            {
-                state = State.FindingTarget;
-                return;
-            }
+{
+    if (targetEnemy == null)
+    {
+        state = State.FindingTarget;
+        return;
+    }
 
+    // Always use the enemy's LIVE position.
+    Vector3 enemyPosition =
+        targetEnemy.transform.position;
 
-            /*
-             * Enemy's LIVE position.
-             */
+    float distance =
+        Vector3.Distance(
+            transform.position,
+            enemyPosition);
 
-            Vector3 enemyPosition =
-                targetEnemy.transform.position;
+    // Enemy moved outside melee range.
+    if (distance > attackDistance)
+    {
+        state = State.Moving;
 
+        RecalculatePath();
 
-            float distance =
-                Vector3.Distance(
-                    transform.position,
-                    enemyPosition);
+        return;
+    }
 
+    // Face the enemy while attacking.
+    RotateTowards(enemyPosition);
 
-            if (distance > attackDistance)
-            {
-                state = State.Moving;
-                RecalculatePath();
-                return;
-            }
+    // Attack cooldown.
+    attackTimer -= Time.deltaTime;
 
+    if (attackTimer > 0f)
+        return;
 
-            /*
-             * Keep looking at the enemy.
-             */
+    // Reset cooldown.
+    attackTimer = attackCooldown;
 
-            RotateTowards(enemyPosition);
+    // Get the EnemyHealth component.
+    EnemyHealth enemyHealth =
+        targetEnemy.GetComponent<EnemyHealth>();
 
+    if (enemyHealth == null)
+    {
+        Debug.LogWarning(
+            $"[HeroAI] Enemy '{targetEnemy.name}' has no EnemyHealth component.",
+            targetEnemy);
 
-            /*
-             * Put your actual Hero attack code here later.
-             *
-             * Example:
-             *
-             * Attack();
-             */
-        }
+        return;
+    }
+
+    // Deal melee damage.
+    enemyHealth.TakeDamage(attackDamage);
+
+    Debug.Log(
+        $"[HeroAI] '{name}' attacked '{targetEnemy.name}' " +
+        $"for {attackDamage} damage.",
+        this);
+}
 
 
         // =========================================================

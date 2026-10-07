@@ -4,7 +4,7 @@ namespace GridSystem
 {
     public class LevelResourceManager : MonoBehaviour
     {
-        [Header("Level Starting Resources")]
+        [Header("Starting Resources")]
         [Min(0)]
         public int startingGold = 1000;
 
@@ -21,24 +21,24 @@ namespace GridSystem
         public int CurrentGold => currentGold;
         public int CurrentMana => currentMana;
 
-        private void Awake()
+        private void Start()
         {
             ResetResources();
         }
-
-        // =========================================================
-        // RESET
-        // =========================================================
 
         public void ResetResources()
         {
             currentGold = startingGold;
             currentMana = startingMana;
+
+            Debug.Log(
+                $"Resources Reset - Gold: {currentGold}, Mana: {currentMana}"
+            );
         }
 
-        // =========================================================
+        // =========================
         // GOLD
-        // =========================================================
+        // =========================
 
         public bool HasEnoughGold(int amount)
         {
@@ -47,13 +47,10 @@ namespace GridSystem
 
         public bool SpendGold(int amount)
         {
-            if (amount < 0)
-            {
-                Debug.LogWarning("Cannot spend negative gold.");
+            if (amount <= 0)
                 return false;
-            }
 
-            if (currentGold < amount)
+            if (!HasEnoughGold(amount))
             {
                 Debug.Log("Not enough gold!");
                 return false;
@@ -74,11 +71,15 @@ namespace GridSystem
                 return;
 
             currentGold += amount;
+
+            Debug.Log(
+                $"Added {amount} gold. Current gold: {currentGold}"
+            );
         }
 
-        // =========================================================
+        // =========================
         // MANA
-        // =========================================================
+        // =========================
 
         public bool HasEnoughMana(int amount)
         {
@@ -87,13 +88,10 @@ namespace GridSystem
 
         public bool SpendMana(int amount)
         {
-            if (amount < 0)
-            {
-                Debug.LogWarning("Cannot spend negative mana.");
+            if (amount <= 0)
                 return false;
-            }
 
-            if (currentMana < amount)
+            if (!HasEnoughMana(amount))
             {
                 Debug.Log("Not enough mana!");
                 return false;
@@ -114,96 +112,10 @@ namespace GridSystem
                 return;
 
             currentMana += amount;
-        }
 
-        // =========================================================
-        // OBJECT COST
-        // =========================================================
-
-        /// <summary>
-        /// Checks whether the player can afford a GridObjectDefinition.
-        ///
-        /// Heroes, Traps and Walls use gold.
-        /// Spells use mana.
-        /// </summary>
-        public bool CanAfford(GridObjectDefinition definition)
-        {
-            if (definition == null)
-                return false;
-
-            // Spells use mana
-            if (definition.ObjectType == GridObjectType.Spell)
-            {
-                SpellDefinition spell = definition as SpellDefinition;
-
-                if (spell == null)
-                    return false;
-
-                return HasEnoughMana(spell.manaCost);
-            }
-
-            // Everything else uses gold
-            return HasEnoughGold(definition.goldCost);
-        }
-
-        /// <summary>
-        /// Spends the appropriate resource for an object.
-        /// Returns true if payment was successful.
-        /// </summary>
-        public bool TrySpendForObject(GridObjectDefinition definition)
-        {
-            if (definition == null)
-            {
-                Debug.LogWarning("TrySpendForObject received null definition.");
-                return false;
-            }
-
-            // SPELL
-            if (definition.ObjectType == GridObjectType.Spell)
-            {
-                SpellDefinition spell = definition as SpellDefinition;
-
-                if (spell == null)
-                    return false;
-
-                return SpendMana(spell.manaCost);
-            }
-
-            // HERO / TRAP / WALL
-            return SpendGold(definition.goldCost);
-        }
-
-        /// <summary>
-        /// Returns the resource cost as a number.
-        /// </summary>
-        public int GetCost(GridObjectDefinition definition)
-        {
-            if (definition == null)
-                return 0;
-
-            if (definition.ObjectType == GridObjectType.Spell)
-            {
-                SpellDefinition spell = definition as SpellDefinition;
-
-                if (spell != null)
-                    return spell.manaCost;
-            }
-
-            return definition.goldCost;
-        }
-
-        /// <summary>
-        /// Returns the resource type used by this object.
-        /// </summary>
-        public string GetCostType(GridObjectDefinition definition)
-        {
-            if (definition == null)
-                return "";
-
-            if (definition.ObjectType == GridObjectType.Spell)
-                return "Mana";
-
-            return "Gold";
+            Debug.Log(
+                $"Added {amount} mana. Current mana: {currentMana}"
+            );
         }
     }
 }

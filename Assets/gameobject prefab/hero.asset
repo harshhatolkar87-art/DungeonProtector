@@ -14,6 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GridSystem.HeroDefinition
   displayName: 
   icon: {fileID: 0}
+  goldCost: 10000
   prefab: {fileID: 9082589025117750643, guid: d36104c8052be96888e5a9dca91805e7, type: 3}
   heightOffset: 1
   blocksCellForOtherObjects: 0
