@@ -8887,6 +8887,7 @@ GameObject:
   - component: {fileID: 468356280}
   - component: {fileID: 468356275}
   - component: {fileID: 468356281}
+  - component: {fileID: 468356282}
   m_Layer: 0
   m_Name: EnemyAi
   m_TagString: Untagged
@@ -9072,6 +9073,21 @@ Rigidbody:
   m_Interpolate: 1
   m_Constraints: 0
   m_CollisionDetection: 3
+--- !u!114 &468356282
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 468356274}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3f9561f80c187cf29b27dff5579df255, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::GridSystem.EnemyMeleeAttack
+  attackDamage: 30
+  attackRange: 1.5
+  attackCooldown: 1
 --- !u!1 &472645002 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 3713829325648469909, guid: 578e4018a404451e39da6d8970c3f498, type: 3}

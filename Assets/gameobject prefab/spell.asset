@@ -14,12 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GridSystem.SpellDefinition
   displayName: 
   icon: {fileID: 0}
-  prefab: {fileID: 0}
+  goldCost: 10
+  prefab: {fileID: 3947277915405423125, guid: 88f6c37843f16b75a9d84e6d2e787cb4, type: 3}
   heightOffset: 0
   blocksCellForOtherObjects: 1
-  autoRemoveAfterSeconds: 0
+  autoRemoveAfterSeconds: 2
   manaCost: 10
   castRange: 5
   cooldown: 2
   damage: 20
-  areaOfEffectRadius: 0
+  areaOfEffectRadius: 5

@@ -165,6 +165,23 @@ namespace GridSystem
 
             if (debugLogging) Debug.Log($"[GridObjectManager] Placed '{definition.name}' at ({x},{z}) on '{grid.name}'.");
 
+
+            // Activate spells immediately after successful placement.
+            if (definition is SpellDefinition spellDefinition)
+            {
+                SpellAreaDamage spellAreaDamage =
+                    instance.GetComponent<SpellAreaDamage>();
+
+                // Automatically add the behaviour if the prefab doesn't have it.
+                if (spellAreaDamage == null)
+                {
+                    spellAreaDamage = instance.AddComponent<SpellAreaDamage>();
+                }
+
+                spellAreaDamage.Activate(spellDefinition);
+            }
+
+
             if (definition.autoRemoveAfterSeconds > 0f)
                 StartCoroutine(AutoRemoveAfterDelay(grid, x, z, definition.autoRemoveAfterSeconds));
 
