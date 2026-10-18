@@ -34,6 +34,8 @@ namespace GridSystem
             MovingToHero,
             MovingToChest,
             MovingToGridTransition,
+             MovingToWall,
+    AttackingWall,
             CrossingGridGap,
             WaitingAtChest,
             NoPath
@@ -129,6 +131,25 @@ namespace GridSystem
         public float stuckCheckTime = 1.5f;
 
         public float minimumMovementWhileMoving = 0.05f;
+
+
+        [Header("Wall Breaking")]
+public bool canBreakWalls = true;
+
+[Min(0)]
+public int wallDamage = 10;
+
+[Min(0.05f)]
+public float wallAttackCooldown = 1f;
+
+[Min(0.1f)]
+public float wallAttackRange = 1.25f;
+
+private PlacedObjectData currentWallTarget;
+private float wallAttackTimer;
+private Vector2Int wallApproachCell;
+
+
 
         // =========================================================
         // DEBUG
@@ -297,6 +318,18 @@ if (objectManager == null)
                     UpdateMovingToGridTransition();
                     break;
 
+                case State.MovingToWall:
+    UpdateMovingToWall();
+    break;
+
+
+case State.AttackingWall:
+Debug.Log(
+    $"[EnemyAI] Applying wall damage: {wallDamage}",
+    this);
+    UpdateAttackingWall();
+    break;
+
                 case State.CrossingGridGap:
                     UpdateCrossingGridGap();
                     break;
@@ -304,6 +337,7 @@ if (objectManager == null)
                 case State.WaitingAtChest:
                     UpdateWaiting();
                     break;
+
 
                 case State.NoPath:
                     UpdateNoPath();
@@ -947,8 +981,441 @@ return;
                     return;
             }
 
-            SetNoPath();
+
+            // Normal routes to all candidate chests failed.
+// Check whether breaking a wall can open a route.
+
+if (canBreakWalls && objectManager != null && CurrentGrid != null)
+{
+    Vector2Int currentCell = WorldToGridCell(
+        CurrentGrid,
+        transform.position);
+
+    // Copy the normal chest candidates.
+    List<TreasureChest> wallCandidates =
+        new List<TreasureChest>(chests);
+
+    // Also consider the excluded chest, if one exists.
+    if (excludeChest != null &&
+        !wallCandidates.Contains(excludeChest))
+    {
+        wallCandidates.Add(excludeChest);
+    }
+
+    if (TryStartWallBreaking(currentCell, wallCandidates))
+        return;
+}
+
+
+SetNoPath();
+
+            
         }
+
+
+
+private static readonly Vector2Int[] WallDirections =
+{
+    Vector2Int.up,
+    Vector2Int.right,
+    Vector2Int.down,
+    Vector2Int.left
+};
+
+
+
+private bool TryStartWallBreaking(
+    Vector2Int startCell,
+    List<TreasureChest> candidates)
+{
+    if (CurrentGrid == null || objectManager == null)
+        return false;
+
+    foreach (TreasureChest chest in candidates)
+    {
+        if (chest == null || chest.grid != CurrentGrid)
+            continue;
+
+        Vector2Int goal = new Vector2Int(
+            chest.GridX,
+            chest.GridZ);
+
+        List<Vector2Int> possiblePath =
+            FindPathIgnoringWalls(startCell, goal);
+
+        if (possiblePath == null)
+            continue;
+
+        foreach (Vector2Int wallCell in possiblePath)
+        {
+            PlacedObjectData wall = objectManager.GetObjectAt(
+                CurrentGrid, wallCell.x, wallCell.y);
+
+            if (wall == null ||
+                wall.instance == null ||
+                !(wall.definition is WallDefinition definition) ||
+                !definition.BlocksMovement)
+                continue;
+
+            foreach (Vector2Int direction in WallDirections)
+            {
+                Vector2Int approach = wallCell + direction;
+
+                if (!IsCellWalkable(CurrentGrid, approach))
+                    continue;
+
+                List<Vector2Int> path = GridPathfinder.FindPath(
+                    CurrentGrid,
+                    startCell,
+                    approach,
+                    out _,
+                    objectManager,
+                    maxClimbableElevation,
+                    maxDropElevation);
+
+                if (path == null)
+                    continue;
+
+                RemoveStartCell(path, startCell);
+
+                CurrentChestTarget = chest;
+                CurrentHeroTarget = null;
+                currentWallTarget = wall;
+                wallApproachCell = approach;
+                currentPath = path;
+                pathIndex = 0;
+                wallAttackTimer = 0f;
+                repathTimer = repathInterval;
+                stuckTimer = 0f;
+                lastPosition = transform.position;
+
+                state = path.Count == 0
+                    ? State.AttackingWall
+                    : State.MovingToWall;
+
+                if (debugLogging)
+                {
+                    Debug.Log(
+                        $"[EnemyAI] Moving to wall at " +
+                        $"({wallCell.x}, {wallCell.y}) to reach " +
+                        $"chest '{chest.name}'.",
+                        this);
+                }
+
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+private List<Vector2Int> FindPathIgnoringWalls(
+    Vector2Int start,
+    Vector2Int goal)
+{
+    if (CurrentGrid == null ||
+        !IsWalkableIgnoringWalls(start) ||
+        !IsWalkableIgnoringWalls(goal))
+        return null;
+
+    Queue<Vector2Int> queue = new Queue<Vector2Int>();
+    HashSet<Vector2Int> visited = new HashSet<Vector2Int>();
+    Dictionary<Vector2Int, Vector2Int> parent =
+        new Dictionary<Vector2Int, Vector2Int>();
+
+    queue.Enqueue(start);
+    visited.Add(start);
+
+    while (queue.Count > 0)
+    {
+        Vector2Int current = queue.Dequeue();
+
+        if (current == goal)
+            break;
+
+        GridCellData currentData =
+            CurrentGrid.GetCell(current.x, current.y);
+
+        foreach (Vector2Int direction in WallDirections)
+        {
+            Vector2Int next = current + direction;
+
+            if (visited.Contains(next) ||
+                !IsWalkableIgnoringWalls(next))
+                continue;
+
+            GridCellData nextData =
+                CurrentGrid.GetCell(next.x, next.y);
+
+            if (currentData == null || nextData == null)
+                continue;
+
+            int difference =
+                nextData.elevation - currentData.elevation;
+
+            if (difference > maxClimbableElevation ||
+                -difference > maxDropElevation)
+                continue;
+
+            visited.Add(next);
+            parent[next] = current;
+            queue.Enqueue(next);
+        }
+    }
+
+    if (!visited.Contains(goal))
+        return null;
+
+    List<Vector2Int> path = new List<Vector2Int>();
+    Vector2Int step = goal;
+    path.Add(step);
+
+    while (step != start)
+    {
+        if (!parent.TryGetValue(step, out Vector2Int previous))
+            return null;
+
+        step = previous;
+        path.Add(step);
+    }
+
+    path.Reverse();
+    return path;
+}
+
+private bool IsWalkableIgnoringWalls(Vector2Int cell)
+{
+    if (CurrentGrid == null ||
+        !CurrentGrid.IsInsideGrid(cell.x, cell.y))
+        return false;
+
+    GridCellData data =
+        CurrentGrid.GetCell(cell.x, cell.y);
+
+    if (data == null)
+        return false;
+
+    GridLayerDefinition layer =
+        CurrentGrid.GetLayerDefinition(data.layerType);
+
+    if (layer != null && !layer.walkable)
+        return false;
+
+    PlacedObjectData placed =
+        objectManager.GetObjectAt(
+            CurrentGrid, cell.x, cell.y);
+
+    if (placed != null &&
+        placed.definition != null &&
+        placed.definition.BlocksMovement &&
+        !(placed.definition is WallDefinition))
+        return false;
+
+    return true;
+}
+
+
+
+private void UpdateMovingToWall()
+{
+    Debug.Log(
+    $"[EnemyAI] UpdateAttackingWall called. " +
+    $"Wall target exists: {currentWallTarget != null}",
+    this);
+    if (currentWallTarget == null ||
+        currentWallTarget.instance == null ||
+        CurrentGrid == null)
+    {
+        ClearWallTarget();
+        FindAndPathToClosestChest();
+        return;
+    }
+
+    // Heroes retain priority over wall breaking.
+    PlacedObjectData hero = FindHighestPriorityHero();
+
+    if (hero != null)
+    {
+        ClearWallTarget();
+        StartFollowingHero(hero);
+        return;
+    }
+
+    // Handle arrival before validating the path.
+    if (currentPath == null || pathIndex >= currentPath.Count)
+    {
+
+        Debug.Log(
+        $"[EnemyAI] Reached wall approach point. " +
+        $"Switching to AttackingWall. Target exists: " +
+        $"{currentWallTarget != null}",
+        this);
+        state = State.AttackingWall;
+        wallAttackTimer = 0f;
+        return;
+    }
+
+    repathTimer -= Time.deltaTime;
+
+    if (repathTimer <= 0f)
+    {
+        repathTimer = repathInterval;
+
+        if (repathWhenBlocked && !CurrentPathStillValid())
+        {
+            ClearWallTarget();
+            FindAndPathToClosestChest();
+            return;
+        }
+    }
+
+    FollowCurrentPath();
+
+    if (pathIndex >= currentPath.Count)
+    {
+        state = State.AttackingWall;
+        wallAttackTimer = 0f;
+        return;
+    }
+
+    CheckIfStuck();
+}
+
+private void UpdateAttackingWall()
+{
+    if (currentWallTarget == null ||
+        objectManager == null ||
+        CurrentGrid == null)
+    {
+        ClearWallTarget();
+        FindAndPathToClosestChest();
+        return;
+    }
+
+    PlacedObjectData wall = objectManager.GetObjectAt(
+        currentWallTarget.grid,
+        currentWallTarget.x,
+        currentWallTarget.z);
+
+    if (wall == null ||
+        wall != currentWallTarget ||
+        wall.instance == null ||
+        !(wall.definition is WallDefinition definition) ||
+        !definition.BlocksMovement)
+    {
+        ClearWallTarget();
+        FindAndPathToClosestChest();
+        return;
+    }
+
+    // Heroes can interrupt an attack.
+    PlacedObjectData hero = FindHighestPriorityHero();
+
+    if (hero != null)
+    {
+        ClearWallTarget();
+        StartFollowingHero(hero);
+        return;
+    }
+
+    Vector3 wallPosition = wall.instance.transform.position;
+
+    Vector2 enemyXZ = new Vector2(
+        transform.position.x,
+        transform.position.z);
+
+    Vector2 wallXZ = new Vector2(
+        wallPosition.x,
+        wallPosition.z);
+
+    // Reapproach if the enemy is no longer within attack range.
+    if (Vector2.Distance(enemyXZ, wallXZ) > wallAttackRange)
+    {
+        Vector2Int start = WorldToGridCell(
+            CurrentGrid, transform.position);
+
+        List<Vector2Int> path = GridPathfinder.FindPath(
+            CurrentGrid,
+            start,
+            wallApproachCell,
+            out _,
+            objectManager,
+            maxClimbableElevation,
+            maxDropElevation);
+
+        if (path == null)
+        {
+            ClearWallTarget();
+            FindAndPathToClosestChest();
+            return;
+        }
+
+        RemoveStartCell(path, start);
+
+        currentPath = path;
+        pathIndex = 0;
+
+        state = path.Count == 0
+            ? State.AttackingWall
+            : State.MovingToWall;
+
+        return;
+    }
+
+    RotateTowards(wallPosition);
+
+    wallAttackTimer -= Time.deltaTime;
+
+    if (wallAttackTimer > 0f)
+        return;
+
+    wallAttackTimer = Mathf.Max(0.05f, wallAttackCooldown);
+
+    WallHealth health = wall.instance.GetComponent<WallHealth>();
+
+    if (health == null)
+        health = wall.instance.AddComponent<WallHealth>();
+
+    health.Initialize(definition.maxHealth);
+
+    bool destroyed = health.TakeDamage(wallDamage);
+
+    if (debugLogging)
+    {
+        Debug.Log(
+            $"[EnemyAI] Hit wall for {wallDamage} damage. " +
+            $"Remaining health: {health.CurrentHealth}.",
+            this);
+    }
+
+    Debug.Log(
+    $"[EnemyAI] Wall health: {health.CurrentHealth} / " +
+    $"{definition.maxHealth}, Destroyed: {destroyed}",
+    this);
+
+    if (!destroyed)
+        return;
+
+    GridManager wallGrid = wall.grid;
+    int wallX = wall.x;
+    int wallZ = wall.z;
+
+    objectManager.RemoveObjectAt(wallGrid, wallX, wallZ);
+
+    ClearWallTarget();
+    currentPath = null;
+    pathIndex = 0;
+
+    // Recalculate the route after the wall is removed.
+    FindAndPathToClosestChest();
+}
+
+private void ClearWallTarget()
+{
+    currentWallTarget = null;
+    wallAttackTimer = 0f;
+}
 
         // =========================================================
         // TRY CHEST
@@ -1751,6 +2218,7 @@ private void MoveTowardHeroGrid(GridManager heroGrid)
 
         private void SetNoPath()
         {
+            ClearWallTarget();
             state =
                 State.NoPath;
 

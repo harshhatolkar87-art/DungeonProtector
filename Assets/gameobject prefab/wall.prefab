@@ -12,6 +12,7 @@ GameObject:
   - component: {fileID: 6991336162398934546}
   - component: {fileID: 5632629555441467887}
   - component: {fileID: 800376384256414819}
+  - component: {fileID: -1887396932711025976}
   m_Layer: 0
   m_Name: wall
   m_TagString: Untagged
@@ -112,3 +113,15 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 1, y: 1, z: 1}
   m_Center: {x: 0, y: 0, z: 0}
+--- !u!114 &-1887396932711025976
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2037047490479495882}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d9c6863cc4837e5a9e1aadbc91a82ea, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::GridSystem.WallHealth

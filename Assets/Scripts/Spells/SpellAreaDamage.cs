@@ -4,88 +4,89 @@ using UnityEngine;
 namespace GridSystem
 {
     /// <summary>
-    /// Applies one burst of area damage when a SpellDefinition is placed.
-    /// Uses horizontal XZ distance, ignoring elevation, so enemies on
-    /// different grid levels can be damaged.
+    /// Deals damage every second to enemies inside the spell's horizontal
+    /// XZ radius. Works across multiple grid levels.
     /// </summary>
     public class SpellAreaDamage : MonoBehaviour
     {
-        private bool hasActivated;
+        private SpellDefinition definition;
+        private float damageTimer;
+        private bool initialized;
 
-        public void Activate(SpellDefinition definition)
+        public void Activate(SpellDefinition spellDefinition)
         {
-            // Prevent the same spell instance from damaging enemies twice.
-            if (hasActivated)
+            if (initialized)
                 return;
 
-            if (definition == null)
+            if (spellDefinition == null)
             {
                 Debug.LogError(
-                    "[SpellAreaDamage] Cannot activate: SpellDefinition is null.",
-                    this
-                );
+                    "[SpellAreaDamage] Spell Definition is missing.", this);
                 return;
             }
 
-            hasActivated = true;
+            definition = spellDefinition;
+            initialized = true;
 
-            if (definition.damage <= 0)
+            // Apply the first damage tick immediately.
+            ApplyDamageTick();
+            damageTimer = 1f;
+        }
+
+        private void Update()
+        {
+            if (!initialized || definition == null)
+                return;
+
+            damageTimer -= Time.deltaTime;
+
+            if (damageTimer <= 0f)
             {
-                Debug.LogWarning(
-                    $"[SpellAreaDamage] '{definition.displayName}' has no positive damage.",
-                    this
-                );
-                return;
+                ApplyDamageTick();
+
+                // Preserve the interval if a frame runs late.
+                damageTimer += 1f;
+
+                // Avoid multiple rapid ticks after a long frame stall.
+                if (damageTimer <= 0f)
+                    damageTimer = 1f;
             }
+        }
+
+        private void ApplyDamageTick()
+        {
+            if (definition == null)
+                return;
 
             float radius = Mathf.Max(0f, definition.areaOfEffectRadius);
             float radiusSquared = radius * radius;
 
-            // Find active enemies throughout the scene, including enemies
-            // belonging to different GridManager instances.
             EnemyHealth[] enemies = FindObjectsOfType<EnemyHealth>();
 
-            int enemiesHit = 0;
-
-            foreach (EnemyHealth enemyHealth in enemies)
+            foreach (EnemyHealth enemy in enemies)
             {
-                if (enemyHealth == null)
-                    continue;
-
-                if (!enemyHealth.isActiveAndEnabled ||
-                    !enemyHealth.gameObject.activeInHierarchy ||
-                    enemyHealth.IsDead)
+                if (enemy == null ||
+                    !enemy.isActiveAndEnabled ||
+                    !enemy.gameObject.activeInHierarchy ||
+                    enemy.IsDead)
                 {
                     continue;
                 }
 
-                // If EnemyHealth is on a child, use the EnemyAI root's
-                // position when available.
-                EnemyAI enemyAI = enemyHealth.GetComponentInParent<EnemyAI>();
+                EnemyAI enemyAI = enemy.GetComponentInParent<EnemyAI>();
 
                 Vector3 enemyPosition = enemyAI != null
                     ? enemyAI.transform.position
-                    : enemyHealth.transform.position;
+                    : enemy.transform.position;
 
                 Vector3 difference = enemyPosition - transform.position;
-
-                // Ignore height/elevation completely.
                 difference.y = 0f;
 
-                // Squared distance avoids an unnecessary square root.
                 if (difference.sqrMagnitude <= radiusSquared)
                 {
-                    enemyHealth.TakeDamage(definition.damage);
-                    enemiesHit++;
+                    enemy.TakeDamage(definition.damage);
                 }
             }
-
-            Debug.Log(
-                $"[SpellAreaDamage] '{definition.displayName}' activated. " +
-                $"Damage: {definition.damage}, Radius: {radius}, " +
-                $"Enemies hit: {enemiesHit}.",
-                this
-            );
         }
     }
 }
