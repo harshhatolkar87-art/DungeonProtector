@@ -527,15 +527,21 @@ Debug.Log(
 
      private void UpdateMovingToHero()
 {
-    if (CurrentHeroTarget == null ||
-        CurrentHeroTarget.instance == null)
-    {
-        CurrentHeroTarget = null;
-        FindBestTarget();
-        return;
-    }
+            if (CurrentHeroTarget == null ||
+      CurrentHeroTarget.instance == null ||
+      !CurrentHeroTarget.instance.activeInHierarchy)
+            {
+                CurrentHeroTarget = null;
+                CurrentChestTarget = null;
 
-    repathTimer -= Time.deltaTime;
+                hasLastHeroTargetCell = false;
+
+                FindBestTarget();
+                return;
+            }
+
+
+            repathTimer -= Time.deltaTime;
 
     if (repathTimer <= 0f)
     {
@@ -1524,47 +1530,47 @@ private void ClearWallTarget()
              *
              * The two cells must be physically close.
              */
-            if (!FindSafeGridTransition(
-                    CurrentGrid,
-                    targetGrid,
-                    out transitionCurrentCell,
-                    out transitionTargetCell))
-            {
-                if (debugLogging)
-                {
-                    Debug.LogWarning(
-                        $"[EnemyAI] '{name}' cannot safely transition " +
-                        $"from '{CurrentGrid.name}' to '{targetGrid.name}'.",
-                        this);
-                }
+            
 
-                return false;
-            }
+          
 
             /*
              * First navigate on the CURRENT grid to the
              * transition cell.
              */
             List<Vector2Int> path =
-                GridPathfinder.FindPath(
-                    CurrentGrid,
-                    currentCell,
-                    transitionCurrentCell,
-                    out GridPathfinder.FailureReason failureReason,
-                    objectManager,
-                    maxClimbableElevation,
-                    maxDropElevation);
+      GridPathfinder.FindPath(
+          CurrentGrid,
+          currentCell,
+          transitionCurrentCell,
+          out GridPathfinder.FailureReason failureReason,
+          objectManager,
+          maxClimbableElevation,
+          maxDropElevation);
 
-            if (path == null)
+            if (!TryFindReachableGridTransition(
+                  CurrentGrid,
+                  targetGrid,
+                  currentCell,
+                  out transitionCurrentCell,
+                  out transitionTargetCell,
+                  out path))
             {
                 if (debugLogging)
                 {
                     Debug.LogWarning(
-                        $"[EnemyAI] '{name}' cannot reach transition cell " +
-                        $"{transitionCurrentCell} on '{CurrentGrid.name}'.",
+                        $"[EnemyAI] '{name}' cannot find a reachable " +
+                        $"transition from '{CurrentGrid.name}' " +
+                        $"to '{targetGrid.name}'.",
                         this);
                 }
 
+                return false;
+            }
+
+            if (path == null)
+            {
+                // Existing warning...
                 return false;
             }
 
@@ -1607,99 +1613,115 @@ private void ClearWallTarget()
         // FIND SAFE GRID TRANSITION
         // =========================================================
 
-        private bool FindSafeGridTransition(
+        private struct GridTransitionCandidate
+        {
+            public Vector2Int fromCell;
+            public Vector2Int toCell;
+            public float distanceSqr;
+        }
+
+        private bool TryFindReachableGridTransition(
             GridManager fromGrid,
             GridManager toGrid,
+            Vector2Int startCell,
             out Vector2Int fromCell,
-            out Vector2Int toCell)
+            out Vector2Int toCell,
+            out List<Vector2Int> selectedPath)
         {
-            fromCell =
-                default;
+            fromCell = default;
+            toCell = default;
+            selectedPath = null;
 
-            toCell =
-                default;
+            if (fromGrid == null || toGrid == null)
+                return false;
 
-            float bestDistance =
+            List<GridTransitionCandidate> candidates =
+                new List<GridTransitionCandidate>();
+
+            float maxDistanceSqr =
                 maxGridTransitionDistance *
                 maxGridTransitionDistance;
 
-            bool found = false;
-
-            /*
-             * Search all cells of both grids.
-             *
-             * This is intended for dungeon-sized grids.
-             */
-            for (int x1 = 0;
-                 x1 < fromGrid.width;
-                 x1++)
+            // Find every physically safe pair of cells.
+            for (int x1 = 0; x1 < fromGrid.width; x1++)
             {
-                for (int z1 = 0;
-                     z1 < fromGrid.height;
-                     z1++)
+                for (int z1 = 0; z1 < fromGrid.height; z1++)
                 {
-                    Vector2Int a =
-                        new Vector2Int(
-                            x1,
-                            z1);
+                    Vector2Int a = new Vector2Int(x1, z1);
 
-                    if (!IsCellWalkable(
-                            fromGrid,
-                            a))
+                    if (!IsCellWalkable(fromGrid, a))
                         continue;
 
                     Vector3 aWorld =
-                        GetCellSurfacePosition(
-                            fromGrid,
-                            a);
+                        GetCellSurfacePosition(fromGrid, a);
 
-                    for (int x2 = 0;
-                         x2 < toGrid.width;
-                         x2++)
+                    for (int x2 = 0; x2 < toGrid.width; x2++)
                     {
-                        for (int z2 = 0;
-                             z2 < toGrid.height;
-                             z2++)
+                        for (int z2 = 0; z2 < toGrid.height; z2++)
                         {
-                            Vector2Int b =
-                                new Vector2Int(
-                                    x2,
-                                    z2);
+                            Vector2Int b = new Vector2Int(x2, z2);
 
-                            if (!IsCellWalkable(
-                                    toGrid,
-                                    b))
+                            if (!IsCellWalkable(toGrid, b))
                                 continue;
 
                             Vector3 bWorld =
-                                GetCellSurfacePosition(
-                                    toGrid,
-                                    b);
+                                GetCellSurfacePosition(toGrid, b);
 
-                            float distance =
-                                (aWorld -
-                                 bWorld).sqrMagnitude;
+                            float distanceSqr =
+                                (aWorld - bWorld).sqrMagnitude;
 
-                            if (distance >
-                                bestDistance)
+                            if (distanceSqr > maxDistanceSqr)
                                 continue;
 
-                            bestDistance =
-                                distance;
-
-                            fromCell =
-                                a;
-
-                            toCell =
-                                b;
-
-                            found = true;
+                            candidates.Add(new GridTransitionCandidate
+                            {
+                                fromCell = a,
+                                toCell = b,
+                                distanceSqr = distanceSqr
+                            });
                         }
                     }
                 }
             }
 
-            return found;
+            // Try physically closest transitions first.
+            candidates.Sort(
+                (a, b) => a.distanceSqr.CompareTo(b.distanceSqr));
+
+            // Test whether the enemy can actually reach each candidate.
+            foreach (GridTransitionCandidate candidate in candidates)
+            {
+                List<Vector2Int> path =
+                    GridPathfinder.FindPath(
+                        fromGrid,
+                        startCell,
+                        candidate.fromCell,
+                        out _,
+                        objectManager,
+                        maxClimbableElevation,
+                        maxDropElevation);
+
+                if (path == null)
+                    continue;
+
+                // This transition is both physically safe and reachable.
+                fromCell = candidate.fromCell;
+                toCell = candidate.toCell;
+                selectedPath = path;
+
+                if (debugLogging)
+                {
+                    Debug.Log(
+                        $"[EnemyAI] Found reachable grid transition. " +
+                        $"From ({fromCell.x}, {fromCell.y}) " +
+                        $"to ({toCell.x}, {toCell.y}).",
+                        this);
+                }
+
+                return true;
+            }
+
+            return false;
         }
 
         // =========================================================
@@ -1708,9 +1730,17 @@ private void ClearWallTarget()
 
         private void UpdateMovingToGridTransition()
         {
+
+
             /*
              * Hero gets priority even during transition.
              */
+
+            if (FindHighestPriorityHero() != null)
+            {
+                FindBestTarget();
+                return;
+            }
             PlacedObjectData hero =
                 FindHighestPriorityHero();
 
@@ -1779,6 +1809,12 @@ private void ClearWallTarget()
             /*
              * Hero gets priority even mid-crossing.
              */
+
+            if (FindHighestPriorityHero() != null)
+            {
+                FindBestTarget();
+                return;
+            }
             PlacedObjectData hero =
                 FindHighestPriorityHero();
 

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 namespace GridSystem
 {
@@ -37,8 +38,11 @@ namespace GridSystem
         public PlacementButton buttonPrefab;
 
         [Header("Traps Block")]
+        [Tooltip("Shown in the Traps panel. Mix TrapDefinition and WallDefinition assets here if you want Walls selectable from this same block.")]
         public RectTransform trapsContainer;
-        public List<TrapDefinition> trapDefinitions = new List<TrapDefinition>();
+        public List<GridObjectDefinition> trapDefinitions = new List<GridObjectDefinition>();
+        [Tooltip("Walls show up in the SAME block as Traps (not a separate panel) - both lists feed into trapsContainer above.")]
+        public List<WallDefinition> wallDefinitions = new List<WallDefinition>();
 
         [Header("Spells Block")]
         public RectTransform spellsContainer;
@@ -69,20 +73,36 @@ namespace GridSystem
             BuildButtons();
         }
 
+
         private void BuildButtons()
         {
             if (buttonPrefab == null)
             {
-                Debug.LogWarning("[PlacementUIController] Button Prefab not assigned - no UI will be shown.", this);
+                Debug.LogWarning(
+                    "[PlacementUIController] Button Prefab not assigned.",
+                    this);
                 return;
             }
 
+            // Traps: Vertical
+            EnsureLayoutGroup(trapsContainer, true);
             BuildButtonsForCategory(trapDefinitions, trapsContainer, "Traps");
+            BuildButtonsForCategory(wallDefinitions, trapsContainer, "Walls");
+
+            // Spells: Vertical
+            EnsureLayoutGroup(spellsContainer, true);
             BuildButtonsForCategory(spellDefinitions, spellsContainer, "Spells");
+
+            // Heroes: Horizontal
+            EnsureLayoutGroup(heroesContainer, false);
             BuildButtonsForCategory(heroDefinitions, heroesContainer, "Heroes");
         }
 
-        private void BuildButtonsForCategory<T>(List<T> definitions, RectTransform container, string categoryName)
+
+        private void BuildButtonsForCategory<T>(
+            List<T> definitions,
+            RectTransform container,
+            string categoryName)
             where T : GridObjectDefinition
         {
             if (definitions == null || definitions.Count == 0)
@@ -90,7 +110,9 @@ namespace GridSystem
 
             if (container == null)
             {
-                Debug.LogWarning($"[PlacementUIController] {categoryName} has {definitions.Count} definition(s) configured, but its container isn't assigned - skipping.", this);
+                Debug.LogWarning(
+                    $"[PlacementUIController] {categoryName} container is not assigned.",
+                    this);
                 return;
             }
 
@@ -102,17 +124,135 @@ namespace GridSystem
 
                 if (definition == null)
                 {
-                    Debug.LogWarning($"[PlacementUIController] {categoryName} list, slot {i}, is empty (None) in the Inspector - no button created for it.", this);
+                    Debug.LogWarning(
+                        $"[PlacementUIController] {categoryName} slot {i} is empty.",
+                        this);
                     continue;
                 }
 
-                var buttonInstance = Instantiate(buttonPrefab, container);
+                PlacementButton buttonInstance =
+                    Instantiate(buttonPrefab, container);
+
+                EnsureButtonHasSize(buttonInstance);
+
                 buttonInstance.Initialize(definition, Select);
+
                 spawnedButtons.Add(buttonInstance);
+
                 created++;
             }
 
-            Debug.Log($"[PlacementUIController] {categoryName}: created {created}/{definitions.Count} button(s) under '{container.name}'.", this);
+            Debug.Log(
+                $"[PlacementUIController] {categoryName}: created {created}/{definitions.Count} buttons.",
+                this);
+        }
+
+
+        /// <summary>
+        /// Makes sure a container actually lays its children out in a row instead of
+        /// stacking them all at the same position (which happens with a plain
+        /// RectTransform and no Layout Group - looks like "only one button" when
+        /// there are really several, perfectly overlapping). Adds a
+        /// HorizontalLayoutGroup + ContentSizeFitter automatically if missing, so
+        /// this works regardless of whether the container was set up correctly by
+        /// hand. Safe to call multiple times - does nothing if already present.
+        /// </summary>
+
+
+
+        private void EnsureLayoutGroup(RectTransform container, bool vertical)
+        {
+            if (container == null)
+            {
+                Debug.LogError(
+                    "[PlacementUIController] Container is missing!",
+                    this);
+                return;
+            }
+
+            // Remove conflicting layout components.
+            HorizontalLayoutGroup horizontal =
+                container.GetComponent<HorizontalLayoutGroup>();
+
+            VerticalLayoutGroup verticalGroup =
+                container.GetComponent<VerticalLayoutGroup>();
+
+            GridLayoutGroup grid =
+                container.GetComponent<GridLayoutGroup>();
+
+            if (horizontal != null)
+                Destroy(horizontal);
+
+            if (verticalGroup != null)
+                Destroy(verticalGroup);
+
+            if (grid != null)
+                Destroy(grid);
+
+            if (vertical)
+            {
+                VerticalLayoutGroup layout =
+                    container.gameObject.AddComponent<VerticalLayoutGroup>();
+
+                layout.spacing = 10f;
+                layout.padding = new RectOffset(8, 8, 8, 8);
+                layout.childAlignment = TextAnchor.UpperCenter;
+                layout.childControlWidth = false;
+                layout.childControlHeight = false;
+                layout.childForceExpandWidth = false;
+                layout.childForceExpandHeight = false;
+            }
+            else
+            {
+                HorizontalLayoutGroup layout =
+                    container.gameObject.AddComponent<HorizontalLayoutGroup>();
+
+                layout.spacing = 10f;
+                layout.padding = new RectOffset(8, 8, 8, 8);
+                layout.childAlignment = TextAnchor.MiddleLeft;
+                layout.childControlWidth = false;
+                layout.childControlHeight = false;
+                layout.childForceExpandWidth = false;
+                layout.childForceExpandHeight = false;
+            }
+
+            ContentSizeFitter fitter =
+                container.GetComponent<ContentSizeFitter>();
+
+            if (fitter == null)
+                fitter = container.gameObject.AddComponent<ContentSizeFitter>();
+
+            // Only expand in the direction of the layout.
+            fitter.horizontalFit = vertical
+                ? ContentSizeFitter.FitMode.Unconstrained
+                : ContentSizeFitter.FitMode.PreferredSize;
+
+            fitter.verticalFit = vertical
+                ? ContentSizeFitter.FitMode.PreferredSize
+                : ContentSizeFitter.FitMode.Unconstrained;
+        }
+
+
+
+        /// <summary>
+        /// With childControlWidth/Height off, a layout group uses each child's own
+        /// RectTransform size. A prefab with stretched anchors or a zero size
+        /// collapses to nothing (looks like the button never appeared). Give it a
+        /// fixed center anchor and a sane size in that case.
+        /// </summary>
+        private void EnsureButtonHasSize(PlacementButton button)
+        {
+            var rect = (RectTransform)button.transform;
+
+            if (rect.anchorMin != rect.anchorMax)
+            {
+                rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+                rect.sizeDelta = new Vector2(90f, 90f);
+            }
+            else if (rect.sizeDelta.x < 1f || rect.sizeDelta.y < 1f)
+            {
+                rect.sizeDelta = new Vector2(90f, 90f);
+            }
         }
 
         /// <summary>Selects (or, if already selected, deselects) a definition to place - shared across all three categories.</summary>

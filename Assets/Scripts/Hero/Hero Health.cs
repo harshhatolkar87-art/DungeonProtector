@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -23,11 +24,15 @@ namespace GridSystem
 
         private Camera mainCamera;
 
+        private GridObjectManager objectManager;
+
         private void Awake()
         {
             currentHealth = maxHealth;
 
             mainCamera = Camera.main;
+
+            objectManager = FindObjectOfType<GridObjectManager>();
 
             UpdateHealthBar();
         }
@@ -99,7 +104,17 @@ namespace GridSystem
                 this
             );
 
-            // Replace with your hero death system later.
+            if (objectManager == null)
+                objectManager = FindObjectOfType<GridObjectManager>();
+
+            if (objectManager != null)
+            {
+                if (objectManager.RemoveObject(gameObject))
+                    return;
+            }
+
+            // Fallback if GridObjectManager cannot be found
+            // or this hero is not registered in it.
             gameObject.SetActive(false);
         }
 
