@@ -94,6 +94,12 @@ namespace GridSystem
 
         public float agentHeightOffset = 0f;
 
+        [Header("Hero Approach Distance")]
+
+        [Tooltip("0 = move directly to the hero. 2 = stop approximately 2-3 cells away.")]
+        [Min(0)]
+        public int heroStoppingDistanceInCells = 0;
+
         // =========================================================
         // ROTATION
         // =========================================================
@@ -259,6 +265,8 @@ private Vector2Int wallApproachCell;
         private Vector2Int transitionTargetCell;
 
         private bool hasGridTransition;
+
+        private float transitionRecheckTimer;
 
         private PlacedObjectData unreachableHero;
 private float unreachableHeroCooldown;
@@ -853,17 +861,26 @@ private Vector3 ComputeSteeredStep(
             if (heroGrid == CurrentGrid)
             {
                 Vector2Int start =
-                    WorldToGridCell(
-                        CurrentGrid,
-                        transform.position);
+    WorldToGridCell(
+        CurrentGrid,
+        transform.position);
 
                 Vector2Int goal =
                     WorldToGridCell(
                         CurrentGrid,
                         CurrentHeroTarget.instance.transform.position);
 
-                List<Vector2Int> path =
-                    GridPathfinder.FindPath(
+                List<Vector2Int> path;
+
+                if (heroStoppingDistanceInCells > 0)
+                {
+                    path = FindHeroApproachPath(
+                        start,
+                        goal);
+                }
+                else
+                {
+                    path = GridPathfinder.FindPath(
                         CurrentGrid,
                         start,
                         goal,
@@ -871,6 +888,7 @@ private Vector3 ComputeSteeredStep(
                         objectManager,
                         maxClimbableElevation,
                         maxDropElevation);
+                }
 
                 if (path != null)
                 {
@@ -893,7 +911,7 @@ private Vector3 ComputeSteeredStep(
                 {
                     Debug.LogWarning(
                         $"[EnemyAI] '{name}' could not reach Hero. " +
-                        $"Failure: {failureReason}",
+                        
                         this);
                 }
 
@@ -916,6 +934,94 @@ return;
     MoveTowardHeroGrid(heroGrid);
     return;
 }
+        }
+
+        private List<Vector2Int> FindHeroApproachPath(
+    Vector2Int start,
+    Vector2Int heroCell)
+        {
+            List<Vector2Int> bestPath = null;
+
+            int minDistance = heroStoppingDistanceInCells;
+            int maxDistance = heroStoppingDistanceInCells + 1;
+
+            // Search for reachable cells 2-3 cells away.
+            for (int distance = minDistance;
+                 distance <= maxDistance;
+                 distance++)
+            {
+                for (int x = -distance; x <= distance; x++)
+                {
+                    for (int z = -distance; z <= distance; z++)
+                    {
+                        // Only search the outer ring for this distance.
+                        if (Mathf.Max(
+                            Mathf.Abs(x),
+                            Mathf.Abs(z)) != distance)
+                        {
+                            continue;
+                        }
+
+                        Vector2Int candidate =
+                            heroCell + new Vector2Int(x, z);
+
+                        if (!CurrentGrid.IsInsideGrid(
+                            candidate.x,
+                            candidate.y))
+                        {
+                            continue;
+                        }
+
+                        if (!GridPathfinder.IsCellWalkable(
+                            CurrentGrid,
+                            objectManager,
+                            candidate))
+                        {
+                            continue;
+                        }
+
+                        List<Vector2Int> path =
+                            GridPathfinder.FindPath(
+                                CurrentGrid,
+                                start,
+                                candidate,
+                                out GridPathfinder.FailureReason failureReason,
+                                objectManager,
+                                maxClimbableElevation,
+                                maxDropElevation);
+
+                        if (path == null)
+                            continue;
+
+                        if (bestPath == null ||
+                            path.Count < bestPath.Count)
+                        {
+                            bestPath = path;
+                        }
+                    }
+                }
+            }
+
+            // Fallback if no suitable ranged position is reachable.
+            if (bestPath == null)
+            {
+                Debug.LogWarning(
+                    $"[EnemyAI] '{name}' couldn't find a ranged position. " +
+                    "Falling back to the hero's cell.",
+                    this
+                );
+
+                bestPath = GridPathfinder.FindPath(
+                    CurrentGrid,
+                    start,
+                    heroCell,
+                    out GridPathfinder.FailureReason failureReason,
+                    objectManager,
+                    maxClimbableElevation,
+                    maxDropElevation);
+            }
+
+            return bestPath;
         }
 
         // =========================================================
@@ -1120,12 +1226,12 @@ private List<Vector2Int> FindPathIgnoringWalls(
     Vector2Int start,
     Vector2Int goal)
 {
-    if (CurrentGrid == null ||
-        !IsWalkableIgnoringWalls(start) ||
-        !IsWalkableIgnoringWalls(goal))
-        return null;
+            if (CurrentGrid == null ||
+            !IsWalkableIgnoringWalls(start, goal) ||
+            !IsWalkableIgnoringWalls(goal, goal))
+                return null;
 
-    Queue<Vector2Int> queue = new Queue<Vector2Int>();
+            Queue<Vector2Int> queue = new Queue<Vector2Int>();
     HashSet<Vector2Int> visited = new HashSet<Vector2Int>();
     Dictionary<Vector2Int, Vector2Int> parent =
         new Dictionary<Vector2Int, Vector2Int>();
@@ -1147,11 +1253,11 @@ private List<Vector2Int> FindPathIgnoringWalls(
         {
             Vector2Int next = current + direction;
 
-            if (visited.Contains(next) ||
-                !IsWalkableIgnoringWalls(next))
-                continue;
+                    if (visited.Contains(next) ||
+             !IsWalkableIgnoringWalls(next, goal))
+                        continue;
 
-            GridCellData nextData =
+                    GridCellData nextData =
                 CurrentGrid.GetCell(next.x, next.y);
 
             if (currentData == null || nextData == null)
@@ -1190,40 +1296,46 @@ private List<Vector2Int> FindPathIgnoringWalls(
     return path;
 }
 
-private bool IsWalkableIgnoringWalls(Vector2Int cell)
-{
-    if (CurrentGrid == null ||
-        !CurrentGrid.IsInsideGrid(cell.x, cell.y))
-        return false;
+        private bool IsWalkableIgnoringWalls(
+            Vector2Int cell,
+            Vector2Int goal)
+        {
+            if (CurrentGrid == null ||
+                !CurrentGrid.IsInsideGrid(cell.x, cell.y))
+                return false;
 
-    GridCellData data =
-        CurrentGrid.GetCell(cell.x, cell.y);
+            GridCellData data =
+                CurrentGrid.GetCell(cell.x, cell.y);
 
-    if (data == null)
-        return false;
+            if (data == null)
+                return false;
 
-    GridLayerDefinition layer =
-        CurrentGrid.GetLayerDefinition(data.layerType);
+            GridLayerDefinition layer =
+                CurrentGrid.GetLayerDefinition(data.layerType);
 
-    if (layer != null && !layer.walkable)
-        return false;
+            if (layer != null && !layer.walkable)
+                return false;
 
-    PlacedObjectData placed =
-        objectManager.GetObjectAt(
-            CurrentGrid, cell.x, cell.y);
+            PlacedObjectData placed =
+                objectManager.GetObjectAt(
+                    CurrentGrid, cell.x, cell.y);
 
-    if (placed != null &&
-        placed.definition != null &&
-        placed.definition.BlocksMovement &&
-        !(placed.definition is WallDefinition))
-        return false;
+            // Walls are allowed during this search.
+            // The destination is also allowed because it may contain
+            // the treasure chest itself.
+            if (placed != null &&
+                placed.definition != null &&
+                placed.definition.BlocksMovement &&
+                !(placed.definition is WallDefinition) &&
+                cell != goal)
+            {
+                return false;
+            }
 
-    return true;
-}
+            return true;
+        }
 
-
-
-private void UpdateMovingToWall()
+        private void UpdateMovingToWall()
 {
     Debug.Log(
     $"[EnemyAI] UpdateAttackingWall called. " +
@@ -1530,23 +1642,15 @@ private void ClearWallTarget()
              *
              * The two cells must be physically close.
              */
-            
 
-          
+
+
 
             /*
              * First navigate on the CURRENT grid to the
              * transition cell.
              */
-            List<Vector2Int> path =
-      GridPathfinder.FindPath(
-          CurrentGrid,
-          currentCell,
-          transitionCurrentCell,
-          out GridPathfinder.FailureReason failureReason,
-          objectManager,
-          maxClimbableElevation,
-          maxDropElevation);
+            List<Vector2Int> path;
 
             if (!TryFindReachableGridTransition(
                   CurrentGrid,
@@ -1580,6 +1684,7 @@ private void ClearWallTarget()
 
             transitionTargetGrid =
                 targetGrid;
+            transitionRecheckTimer = repathInterval;
 
             hasGridTransition = true;
 
@@ -1608,6 +1713,8 @@ private void ClearWallTarget()
 
             return true;
         }
+
+
 
         // =========================================================
         // FIND SAFE GRID TRANSITION
@@ -1667,17 +1774,21 @@ private void ClearWallTarget()
                             Vector3 bWorld =
                                 GetCellSurfacePosition(toGrid, b);
 
-                            float distanceSqr =
-                                (aWorld - bWorld).sqrMagnitude;
+                            float gridDistanceSqr =
+     (aWorld - bWorld).sqrMagnitude;
 
-                            if (distanceSqr > maxDistanceSqr)
+                            if (gridDistanceSqr > maxDistanceSqr)
                                 continue;
+
+                            // Distance from the enemy to the transition cell.
+                            float enemyDistanceSqr =
+                                (transform.position - aWorld).sqrMagnitude;
 
                             candidates.Add(new GridTransitionCandidate
                             {
                                 fromCell = a,
                                 toCell = b,
-                                distanceSqr = distanceSqr
+                                distanceSqr = enemyDistanceSqr
                             });
                         }
                     }
@@ -1724,6 +1835,52 @@ private void ClearWallTarget()
             return false;
         }
 
+        private bool RefreshGridTransition()
+        {
+            if (CurrentGrid == null || transitionTargetGrid == null)
+                return false;
+
+            Vector2Int currentCell =
+                WorldToGridCell(CurrentGrid, transform.position);
+
+            if (!TryFindReachableGridTransition(
+                CurrentGrid,
+                transitionTargetGrid,
+                currentCell,
+                out Vector2Int newFromCell,
+                out Vector2Int newToCell,
+                out List<Vector2Int> newPath))
+            {
+                if (debugLogging)
+                {
+                    Debug.LogWarning(
+                        $"[EnemyAI] No reachable transition currently available. " +
+                        $"Searching again...",
+                        this);
+                }
+
+                return false;
+            }
+
+            transitionCurrentCell = newFromCell;
+            transitionTargetCell = newToCell;
+
+            RemoveStartCell(newPath, currentCell);
+
+            currentPath = newPath;
+            pathIndex = 0;
+
+            if (debugLogging)
+            {
+                Debug.Log(
+                    $"[EnemyAI] Transition refreshed. " +
+                    $"New cell: ({newFromCell.x}, {newFromCell.y})",
+                    this);
+            }
+
+            return true;
+        }
+
         // =========================================================
         // UPDATE GRID TRANSITION (walk to local jump-off cell)
         // =========================================================
@@ -1749,6 +1906,21 @@ private void ClearWallTarget()
     StartFollowingHero(hero);
     return;
 }
+
+            transitionRecheckTimer -= Time.deltaTime;
+
+            if (transitionRecheckTimer <= 0f)
+            {
+                transitionRecheckTimer = repathInterval;
+
+                if (!RefreshGridTransition())
+                {
+                    currentPath = null;
+                    pathIndex = 0;
+                    SetNoPath();
+                    return;
+                }
+            }
 
             if (currentPath == null ||
                 pathIndex >= currentPath.Count)
@@ -1778,7 +1950,21 @@ private void ClearWallTarget()
 
                 if (pathIndex >= currentPath.Count)
                 {
-                    BeginCrossingGridGap();
+                    if (currentPath == null || pathIndex >= currentPath.Count)
+                    {
+                        if (!RefreshGridTransition())
+                        {
+                            SetNoPath();
+                            return;
+                        }
+
+                        if (currentPath.Count == 0)
+                        {
+                            BeginCrossingGridGap();
+                            return;
+                        }
+                    }
+                   
                 }
             }
 
@@ -1788,6 +1974,7 @@ private void ClearWallTarget()
         // =========================================================
         // BEGIN CROSSING THE GAP
         // =========================================================
+
 
         private void BeginCrossingGridGap()
         {

@@ -1,3 +1,4 @@
+
 using UnityEngine;
 
 namespace GridSystem
@@ -6,9 +7,7 @@ namespace GridSystem
     {
         [Header("Melee Attack")]
         [SerializeField] private int attackDamage = 10;
-
         [SerializeField] private float attackRange = 1.5f;
-
         [SerializeField] private float attackCooldown = 1f;
 
         private float attackTimer;
@@ -22,18 +21,21 @@ namespace GridSystem
 
         private void Update()
         {
-            if (enemyAI == null)
+            if (enemyAI == null || !enemyAI.IsFollowingHero)
                 return;
 
-            HeroAI hero = FindClosestHero();
+            PlacedObjectData target =
+                enemyAI.CurrentHeroTarget;
 
-            if (hero == null)
+            if (target == null ||
+                target.instance == null ||
+                !target.instance.activeInHierarchy)
                 return;
 
-            float distance =
-                Vector3.Distance(
-                    transform.position,
-                    hero.transform.position);
+            float distance = Vector3.Distance(
+                transform.position,
+                target.instance.transform.position
+            );
 
             if (distance > attackRange)
                 return;
@@ -43,67 +45,26 @@ namespace GridSystem
             if (attackTimer > 0f)
                 return;
 
-            attackTimer = attackCooldown;
+            Attack(target.instance);
 
-            Attack(hero);
+            attackTimer = attackCooldown;
         }
 
-        private void Attack(HeroAI hero)
+        private void Attack(GameObject target)
         {
             HeroHealth heroHealth =
-                hero.GetComponent<HeroHealth>();
+                target.GetComponentInParent<HeroHealth>();
 
-            if (heroHealth == null)
-            {
-                Debug.LogWarning(
-                    $"[EnemyMeleeAttack] Hero '{hero.name}' has no HeroHealth component.",
-                    hero);
-
+            if (heroHealth == null || heroHealth.IsDead)
                 return;
-            }
 
             heroHealth.TakeDamage(attackDamage);
 
             Debug.Log(
                 $"[EnemyMeleeAttack] '{name}' attacked " +
-                $"'{hero.name}' for {attackDamage} damage.",
-                this);
-        }
-
-        private HeroAI FindClosestHero()
-        {
-            HeroAI[] heroes =
-                FindObjectsByType<HeroAI>(
-                    FindObjectsSortMode.None);
-
-            HeroAI closest = null;
-
-            float closestDistance =
-                float.MaxValue;
-
-            foreach (HeroAI hero in heroes)
-            {
-                if (hero == null)
-                    continue;
-
-                HeroHealth health =
-                    hero.GetComponent<HeroHealth>();
-
-                if (health != null && health.IsDead)
-                    continue;
-
-                float distance =
-                    (hero.transform.position -
-                     transform.position).sqrMagnitude;
-
-                if (distance < closestDistance)
-                {
-                    closestDistance = distance;
-                    closest = hero;
-                }
-            }
-
-            return closest;
+                $"'{target.name}' for {attackDamage} damage.",
+                this
+            );
         }
     }
 }
