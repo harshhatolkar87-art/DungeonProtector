@@ -34,8 +34,6 @@ namespace GridSystem
             MovingToHero,
             MovingToChest,
             MovingToGridTransition,
-             MovingToWall,
-    AttackingWall,
             CrossingGridGap,
             WaitingAtChest,
             NoPath
@@ -53,7 +51,7 @@ namespace GridSystem
         public GridManager[] grids;
 
         [Tooltip(
-            "GridObjectManager containing Heroes, Walls, Traps, etc.")]
+            "GridObjectManager containing placed objects such as Heroes and Traps.")]
         public GridObjectManager objectManager;
 
         [Tooltip(
@@ -137,24 +135,6 @@ namespace GridSystem
         public float stuckCheckTime = 1.5f;
 
         public float minimumMovementWhileMoving = 0.05f;
-
-
-        [Header("Wall Breaking")]
-public bool canBreakWalls = true;
-
-[Min(0)]
-public int wallDamage = 10;
-
-[Min(0.05f)]
-public float wallAttackCooldown = 1f;
-
-[Min(0.1f)]
-public float wallAttackRange = 1.25f;
-
-private PlacedObjectData currentWallTarget;
-private float wallAttackTimer;
-private Vector2Int wallApproachCell;
-
 
 
         // =========================================================
@@ -269,7 +249,7 @@ private Vector2Int wallApproachCell;
         private float transitionRecheckTimer;
 
         private PlacedObjectData unreachableHero;
-private float unreachableHeroCooldown;
+        private float unreachableHeroCooldown;
 
         // =========================================================
         // START
@@ -283,15 +263,15 @@ private float unreachableHeroCooldown;
             autoPivotToFeetOffset =
                 ComputePivotToFeetOffset();
 
-if (objectManager == null)
-{
-    objectManager = FindFirstObjectByType<GridObjectManager>();
+            if (objectManager == null)
+            {
+                objectManager = FindFirstObjectByType<GridObjectManager>();
 
-    if (objectManager == null && debugLogging)
-    {
-        Debug.LogWarning($"[EnemyAI] '{name}' has no Object Manager assigned and none found in the scene - Walls and other blocking objects will be ignored.", this);
-    }
-}
+                if (objectManager == null && debugLogging)
+                {
+                    Debug.LogWarning($"[EnemyAI] '{name}' has no Object Manager assigned and none found in the scene.", this);
+                }
+            }
 
             CurrentGrid =
                 DetermineCurrentGrid();
@@ -309,7 +289,7 @@ if (objectManager == null)
         {
 
             if (unreachableHeroCooldown > 0f)
-    unreachableHeroCooldown -= Time.deltaTime;
+                unreachableHeroCooldown -= Time.deltaTime;
 
 
             switch (state)
@@ -325,18 +305,6 @@ if (objectManager == null)
                 case State.MovingToGridTransition:
                     UpdateMovingToGridTransition();
                     break;
-
-                case State.MovingToWall:
-    UpdateMovingToWall();
-    break;
-
-
-case State.AttackingWall:
-Debug.Log(
-    $"[EnemyAI] Applying wall damage: {wallDamage}",
-    this);
-    UpdateAttackingWall();
-    break;
 
                 case State.CrossingGridGap:
                     UpdateCrossingGridGap();
@@ -422,7 +390,7 @@ Debug.Log(
         {
             PlacedObjectData closest = null;
 
-          float bestDistanceSqr = float.MaxValue;
+            float bestDistanceSqr = float.MaxValue;
 
             foreach (PlacedObjectData data
                      in objectManager.GetObjectsOfType(
@@ -441,7 +409,7 @@ Debug.Log(
                     continue;
 
                 if (data == unreachableHero && unreachableHeroCooldown > 0f)
-    continue;
+                    continue;
 
                 float distance =
                     (data.instance.transform.position -
@@ -484,7 +452,7 @@ Debug.Log(
                     continue;
 
                 if (data == unreachableHero && unreachableHeroCooldown > 0f)
-    continue;
+                    continue;
 
                 float distance =
                     (data.instance.transform.position -
@@ -533,8 +501,8 @@ Debug.Log(
         // HERO UPDATE
         // =========================================================
 
-     private void UpdateMovingToHero()
-{
+        private void UpdateMovingToHero()
+        {
             if (CurrentHeroTarget == null ||
       CurrentHeroTarget.instance == null ||
       !CurrentHeroTarget.instance.activeInHierarchy)
@@ -551,23 +519,23 @@ Debug.Log(
 
             repathTimer -= Time.deltaTime;
 
-    if (repathTimer <= 0f)
-    {
-        repathTimer = heroRepathInterval;
+            if (repathTimer <= 0f)
+            {
+                repathTimer = heroRepathInterval;
 
-        // Always recalculate the path to the hero.
-        // This also handles walls appearing on the current path.
-        RecalculateHeroPath();
+                // Always recalculate the path to the hero.
+                // This also handles obstacles appearing on the current path.
+                RecalculateHeroPath();
 
-        // RecalculateHeroPath can change the state to:
-        // MovingToGridTransition, CrossingGridGap, NoPath, etc.
-        if (state != State.MovingToHero)
-            return;
-    }
+                // RecalculateHeroPath can change the state to:
+                // MovingToGridTransition, CrossingGridGap, NoPath, etc.
+                if (state != State.MovingToHero)
+                    return;
+            }
 
-    FollowCurrentPath();
-    CheckIfStuck();
-}
+            FollowCurrentPath();
+            CheckIfStuck();
+        }
         // =========================================================
         // HERO GRID
         // =========================================================
@@ -636,123 +604,123 @@ Debug.Log(
         }
 
 
-private Vector2Int FindClosestCellOnGrid(
-    GridManager targetGrid,
-    Vector3 worldPosition)
-{
-    Vector2Int approximate =
-        WorldToGridCell(
-            targetGrid,
-            worldPosition);
-
-    Vector2Int best = approximate;
-
-    float bestDistance = float.MaxValue;
-
-    for (int x = 0; x < targetGrid.width; x++)
-    {
-        for (int z = 0; z < targetGrid.height; z++)
+        private Vector2Int FindClosestCellOnGrid(
+            GridManager targetGrid,
+            Vector3 worldPosition)
         {
-            GridCellData cell =
-                targetGrid.GetCell(x, z);
-
-            if (cell == null)
-                continue;
-
-            // Only use cells that the enemy can actually walk onto.
-            if (!GridPathfinder.IsCellWalkable(
+            Vector2Int approximate =
+                WorldToGridCell(
                     targetGrid,
-                    objectManager,
-                    new Vector2Int(x, z)))
+                    worldPosition);
+
+            Vector2Int best = approximate;
+
+            float bestDistance = float.MaxValue;
+
+            for (int x = 0; x < targetGrid.width; x++)
             {
-                continue;
+                for (int z = 0; z < targetGrid.height; z++)
+                {
+                    GridCellData cell =
+                        targetGrid.GetCell(x, z);
+
+                    if (cell == null)
+                        continue;
+
+                    // Only use cells that the enemy can actually walk onto.
+                    if (!GridPathfinder.IsCellWalkable(
+                            targetGrid,
+                            objectManager,
+                            new Vector2Int(x, z)))
+                    {
+                        continue;
+                    }
+
+                    Vector3 center =
+                        targetGrid.GetCellCenterWorldPosition(
+                            x,
+                            z,
+                            cell.elevation);
+
+                    float distance =
+                        (worldPosition - center).sqrMagnitude;
+
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+
+                        best =
+                            new Vector2Int(x, z);
+                    }
+                }
             }
 
-            Vector3 center =
-                targetGrid.GetCellCenterWorldPosition(
-                    x,
-                    z,
-                    cell.elevation);
+            return best;
+        }
 
-            float distance =
-                (worldPosition - center).sqrMagnitude;
 
-            if (distance < bestDistance)
+        private bool IsDefiniteNonWalkable(
+            Vector3 worldPosition,
+            GridManager gridA,
+            GridManager gridB)
+        {
+            if (CheckGrid(gridA))
+                return true;
+
+            if (gridB != gridA && CheckGrid(gridB))
+                return true;
+
+            return false;
+
+            bool CheckGrid(GridManager candidate)
             {
-                bestDistance = distance;
+                if (candidate == null)
+                    return false;
 
-                best =
-                    new Vector2Int(x, z);
+                Vector2Int cell =
+                    WorldToGridCell(
+                        candidate,
+                        worldPosition);
+
+                if (!candidate.IsInsideGrid(cell.x, cell.y))
+                    return false;
+
+                GridCellData cellData =
+                    candidate.GetCell(cell.x, cell.y);
+
+                if (cellData == null)
+                    return false;
+
+                return !GridPathfinder.IsCellWalkable(
+                    candidate,
+                    objectManager,
+                    cell);
             }
         }
-    }
-
-    return best;
-}
-
-
-private bool IsDefiniteNonWalkable(
-    Vector3 worldPosition,
-    GridManager gridA,
-    GridManager gridB)
-{
-    if (CheckGrid(gridA))
-        return true;
-
-    if (gridB != gridA && CheckGrid(gridB))
-        return true;
-
-    return false;
-
-    bool CheckGrid(GridManager candidate)
-    {
-        if (candidate == null)
-            return false;
-
-        Vector2Int cell =
-            WorldToGridCell(
-                candidate,
-                worldPosition);
-
-        if (!candidate.IsInsideGrid(cell.x, cell.y))
-            return false;
-
-        GridCellData cellData =
-            candidate.GetCell(cell.x, cell.y);
-
-        if (cellData == null)
-            return false;
-
-        return !GridPathfinder.IsCellWalkable(
-            candidate,
-            objectManager,
-            cell);
-    }
-}
 
 
 
 
-private Vector3 ComputeSteeredStep(
-    Vector3 currentPosition,
-    Vector3 targetPosition,
-    float stepDistance,
-    GridManager gridA,
-    GridManager gridB)
-{
-    Vector3 toTarget =
-        targetPosition - currentPosition;
+        private Vector3 ComputeSteeredStep(
+            Vector3 currentPosition,
+            Vector3 targetPosition,
+            float stepDistance,
+            GridManager gridA,
+            GridManager gridB)
+        {
+            Vector3 toTarget =
+                targetPosition - currentPosition;
 
-    toTarget.y = 0f;
+            toTarget.y = 0f;
 
-    if (toTarget.sqrMagnitude < 0.0001f)
-        return currentPosition;
+            if (toTarget.sqrMagnitude < 0.0001f)
+                return currentPosition;
 
-    Vector3 direction =
-        toTarget.normalized;
+            Vector3 direction =
+                toTarget.normalized;
 
-    float[] angleOffsets =
-    {
+            float[] angleOffsets =
+            {
         0f, 20f, -20f,
         40f, -40f,
         60f, -60f,
@@ -763,73 +731,73 @@ private Vector3 ComputeSteeredStep(
         160f, -160f
     };
 
-    bool foundAny = false;
+            bool foundAny = false;
 
-    float bestAngle = 0f;
-    Vector3 bestPos = currentPosition;
-    float bestDistance = float.MaxValue;
+            float bestAngle = 0f;
+            Vector3 bestPos = currentPosition;
+            float bestDistance = float.MaxValue;
 
-    bool persistedValid = false;
-    Vector3 persistedPos = currentPosition;
-    float persistedDistance = float.MaxValue;
+            bool persistedValid = false;
+            Vector3 persistedPos = currentPosition;
+            float persistedDistance = float.MaxValue;
 
-    foreach (float angle in angleOffsets)
-    {
-        Vector3 candidateDir =
-            Quaternion.Euler(0f, angle, 0f) * direction;
+            foreach (float angle in angleOffsets)
+            {
+                Vector3 candidateDir =
+                    Quaternion.Euler(0f, angle, 0f) * direction;
 
-        Vector3 candidatePos =
-            currentPosition +
-            candidateDir * stepDistance;
+                Vector3 candidatePos =
+                    currentPosition +
+                    candidateDir * stepDistance;
 
-        candidatePos.y = targetPosition.y;
+                candidatePos.y = targetPosition.y;
 
-        if (IsDefiniteNonWalkable(
-                candidatePos,
-                gridA,
-                gridB))
-        {
-            continue;
+                if (IsDefiniteNonWalkable(
+                        candidatePos,
+                        gridA,
+                        gridB))
+                {
+                    continue;
+                }
+
+                foundAny = true;
+
+                float distance =
+                    Vector3.Distance(
+                        candidatePos,
+                        targetPosition);
+
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    bestPos = candidatePos;
+                    bestAngle = angle;
+                }
+
+                if (Mathf.Approximately(
+                        angle,
+                        lastSteerAngle))
+                {
+                    persistedValid = true;
+                    persistedDistance = distance;
+                    persistedPos = candidatePos;
+                }
+            }
+
+            if (!foundAny)
+                return currentPosition;
+
+            if (persistedValid &&
+                persistedDistance <=
+                bestDistance + stepDistance * 0.5f)
+            {
+                return persistedPos;
+            }
+
+            lastSteerAngle = bestAngle;
+
+            return bestPos;
         }
-
-        foundAny = true;
-
-        float distance =
-            Vector3.Distance(
-                candidatePos,
-                targetPosition);
-
-        if (distance < bestDistance)
-        {
-            bestDistance = distance;
-            bestPos = candidatePos;
-            bestAngle = angle;
-        }
-
-        if (Mathf.Approximately(
-                angle,
-                lastSteerAngle))
-        {
-            persistedValid = true;
-            persistedDistance = distance;
-            persistedPos = candidatePos;
-        }
-    }
-
-    if (!foundAny)
-        return currentPosition;
-
-    if (persistedValid &&
-        persistedDistance <=
-        bestDistance + stepDistance * 0.5f)
-    {
-        return persistedPos;
-    }
-
-    lastSteerAngle = bestAngle;
-
-    return bestPos;
-}
 
 
         // =========================================================
@@ -911,15 +879,15 @@ private Vector3 ComputeSteeredStep(
                 {
                     Debug.LogWarning(
                         $"[EnemyAI] '{name}' could not reach Hero. " +
-                        
+
                         this);
                 }
 
                 unreachableHero = CurrentHeroTarget;
-unreachableHeroCooldown = 2f;
+                unreachableHeroCooldown = 2f;
 
-FindAndPathToClosestChest();
-return;
+                FindAndPathToClosestChest();
+                return;
             }
 
             /*
@@ -929,11 +897,11 @@ return;
              *
              * Instead find a legal grid transition.
              */
-           if (heroGrid != CurrentGrid)
-{
-    MoveTowardHeroGrid(heroGrid);
-    return;
-}
+            if (heroGrid != CurrentGrid)
+            {
+                MoveTowardHeroGrid(heroGrid);
+                return;
+            }
         }
 
         private List<Vector2Int> FindHeroApproachPath(
@@ -1094,446 +1062,13 @@ return;
             }
 
 
-            // Normal routes to all candidate chests failed.
-// Check whether breaking a wall can open a route.
-
-if (canBreakWalls && objectManager != null && CurrentGrid != null)
-{
-    Vector2Int currentCell = WorldToGridCell(
-        CurrentGrid,
-        transform.position);
-
-    // Copy the normal chest candidates.
-    List<TreasureChest> wallCandidates =
-        new List<TreasureChest>(chests);
-
-    // Also consider the excluded chest, if one exists.
-    if (excludeChest != null &&
-        !wallCandidates.Contains(excludeChest))
-    {
-        wallCandidates.Add(excludeChest);
-    }
-
-    if (TryStartWallBreaking(currentCell, wallCandidates))
-        return;
-}
+            // No reachable chest was found.
+            SetNoPath();
 
 
-SetNoPath();
-
-            
         }
 
 
-
-private static readonly Vector2Int[] WallDirections =
-{
-    Vector2Int.up,
-    Vector2Int.right,
-    Vector2Int.down,
-    Vector2Int.left
-};
-
-
-
-private bool TryStartWallBreaking(
-    Vector2Int startCell,
-    List<TreasureChest> candidates)
-{
-    if (CurrentGrid == null || objectManager == null)
-        return false;
-
-    foreach (TreasureChest chest in candidates)
-    {
-        if (chest == null || chest.grid != CurrentGrid)
-            continue;
-
-        Vector2Int goal = new Vector2Int(
-            chest.GridX,
-            chest.GridZ);
-
-        List<Vector2Int> possiblePath =
-            FindPathIgnoringWalls(startCell, goal);
-
-        if (possiblePath == null)
-            continue;
-
-        foreach (Vector2Int wallCell in possiblePath)
-        {
-            PlacedObjectData wall = objectManager.GetObjectAt(
-                CurrentGrid, wallCell.x, wallCell.y);
-
-            if (wall == null ||
-                wall.instance == null ||
-                !(wall.definition is WallDefinition definition) ||
-                !definition.BlocksMovement)
-                continue;
-
-            foreach (Vector2Int direction in WallDirections)
-            {
-                Vector2Int approach = wallCell + direction;
-
-                if (!IsCellWalkable(CurrentGrid, approach))
-                    continue;
-
-                List<Vector2Int> path = GridPathfinder.FindPath(
-                    CurrentGrid,
-                    startCell,
-                    approach,
-                    out _,
-                    objectManager,
-                    maxClimbableElevation,
-                    maxDropElevation);
-
-                if (path == null)
-                    continue;
-
-                RemoveStartCell(path, startCell);
-
-                CurrentChestTarget = chest;
-                CurrentHeroTarget = null;
-                currentWallTarget = wall;
-                wallApproachCell = approach;
-                currentPath = path;
-                pathIndex = 0;
-                wallAttackTimer = 0f;
-                repathTimer = repathInterval;
-                stuckTimer = 0f;
-                lastPosition = transform.position;
-
-                state = path.Count == 0
-                    ? State.AttackingWall
-                    : State.MovingToWall;
-
-                if (debugLogging)
-                {
-                    Debug.Log(
-                        $"[EnemyAI] Moving to wall at " +
-                        $"({wallCell.x}, {wallCell.y}) to reach " +
-                        $"chest '{chest.name}'.",
-                        this);
-                }
-
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
-private List<Vector2Int> FindPathIgnoringWalls(
-    Vector2Int start,
-    Vector2Int goal)
-{
-            if (CurrentGrid == null ||
-            !IsWalkableIgnoringWalls(start, goal) ||
-            !IsWalkableIgnoringWalls(goal, goal))
-                return null;
-
-            Queue<Vector2Int> queue = new Queue<Vector2Int>();
-    HashSet<Vector2Int> visited = new HashSet<Vector2Int>();
-    Dictionary<Vector2Int, Vector2Int> parent =
-        new Dictionary<Vector2Int, Vector2Int>();
-
-    queue.Enqueue(start);
-    visited.Add(start);
-
-    while (queue.Count > 0)
-    {
-        Vector2Int current = queue.Dequeue();
-
-        if (current == goal)
-            break;
-
-        GridCellData currentData =
-            CurrentGrid.GetCell(current.x, current.y);
-
-        foreach (Vector2Int direction in WallDirections)
-        {
-            Vector2Int next = current + direction;
-
-                    if (visited.Contains(next) ||
-             !IsWalkableIgnoringWalls(next, goal))
-                        continue;
-
-                    GridCellData nextData =
-                CurrentGrid.GetCell(next.x, next.y);
-
-            if (currentData == null || nextData == null)
-                continue;
-
-            int difference =
-                nextData.elevation - currentData.elevation;
-
-            if (difference > maxClimbableElevation ||
-                -difference > maxDropElevation)
-                continue;
-
-            visited.Add(next);
-            parent[next] = current;
-            queue.Enqueue(next);
-        }
-    }
-
-    if (!visited.Contains(goal))
-        return null;
-
-    List<Vector2Int> path = new List<Vector2Int>();
-    Vector2Int step = goal;
-    path.Add(step);
-
-    while (step != start)
-    {
-        if (!parent.TryGetValue(step, out Vector2Int previous))
-            return null;
-
-        step = previous;
-        path.Add(step);
-    }
-
-    path.Reverse();
-    return path;
-}
-
-        private bool IsWalkableIgnoringWalls(
-            Vector2Int cell,
-            Vector2Int goal)
-        {
-            if (CurrentGrid == null ||
-                !CurrentGrid.IsInsideGrid(cell.x, cell.y))
-                return false;
-
-            GridCellData data =
-                CurrentGrid.GetCell(cell.x, cell.y);
-
-            if (data == null)
-                return false;
-
-            GridLayerDefinition layer =
-                CurrentGrid.GetLayerDefinition(data.layerType);
-
-            if (layer != null && !layer.walkable)
-                return false;
-
-            PlacedObjectData placed =
-                objectManager.GetObjectAt(
-                    CurrentGrid, cell.x, cell.y);
-
-            // Walls are allowed during this search.
-            // The destination is also allowed because it may contain
-            // the treasure chest itself.
-            if (placed != null &&
-                placed.definition != null &&
-                placed.definition.BlocksMovement &&
-                !(placed.definition is WallDefinition) &&
-                cell != goal)
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        private void UpdateMovingToWall()
-{
-    Debug.Log(
-    $"[EnemyAI] UpdateAttackingWall called. " +
-    $"Wall target exists: {currentWallTarget != null}",
-    this);
-    if (currentWallTarget == null ||
-        currentWallTarget.instance == null ||
-        CurrentGrid == null)
-    {
-        ClearWallTarget();
-        FindAndPathToClosestChest();
-        return;
-    }
-
-    // Heroes retain priority over wall breaking.
-    PlacedObjectData hero = FindHighestPriorityHero();
-
-    if (hero != null)
-    {
-        ClearWallTarget();
-        StartFollowingHero(hero);
-        return;
-    }
-
-    // Handle arrival before validating the path.
-    if (currentPath == null || pathIndex >= currentPath.Count)
-    {
-
-        Debug.Log(
-        $"[EnemyAI] Reached wall approach point. " +
-        $"Switching to AttackingWall. Target exists: " +
-        $"{currentWallTarget != null}",
-        this);
-        state = State.AttackingWall;
-        wallAttackTimer = 0f;
-        return;
-    }
-
-    repathTimer -= Time.deltaTime;
-
-    if (repathTimer <= 0f)
-    {
-        repathTimer = repathInterval;
-
-        if (repathWhenBlocked && !CurrentPathStillValid())
-        {
-            ClearWallTarget();
-            FindAndPathToClosestChest();
-            return;
-        }
-    }
-
-    FollowCurrentPath();
-
-    if (pathIndex >= currentPath.Count)
-    {
-        state = State.AttackingWall;
-        wallAttackTimer = 0f;
-        return;
-    }
-
-    CheckIfStuck();
-}
-
-private void UpdateAttackingWall()
-{
-    if (currentWallTarget == null ||
-        objectManager == null ||
-        CurrentGrid == null)
-    {
-        ClearWallTarget();
-        FindAndPathToClosestChest();
-        return;
-    }
-
-    PlacedObjectData wall = objectManager.GetObjectAt(
-        currentWallTarget.grid,
-        currentWallTarget.x,
-        currentWallTarget.z);
-
-    if (wall == null ||
-        wall != currentWallTarget ||
-        wall.instance == null ||
-        !(wall.definition is WallDefinition definition) ||
-        !definition.BlocksMovement)
-    {
-        ClearWallTarget();
-        FindAndPathToClosestChest();
-        return;
-    }
-
-    // Heroes can interrupt an attack.
-    PlacedObjectData hero = FindHighestPriorityHero();
-
-    if (hero != null)
-    {
-        ClearWallTarget();
-        StartFollowingHero(hero);
-        return;
-    }
-
-    Vector3 wallPosition = wall.instance.transform.position;
-
-    Vector2 enemyXZ = new Vector2(
-        transform.position.x,
-        transform.position.z);
-
-    Vector2 wallXZ = new Vector2(
-        wallPosition.x,
-        wallPosition.z);
-
-    // Reapproach if the enemy is no longer within attack range.
-    if (Vector2.Distance(enemyXZ, wallXZ) > wallAttackRange)
-    {
-        Vector2Int start = WorldToGridCell(
-            CurrentGrid, transform.position);
-
-        List<Vector2Int> path = GridPathfinder.FindPath(
-            CurrentGrid,
-            start,
-            wallApproachCell,
-            out _,
-            objectManager,
-            maxClimbableElevation,
-            maxDropElevation);
-
-        if (path == null)
-        {
-            ClearWallTarget();
-            FindAndPathToClosestChest();
-            return;
-        }
-
-        RemoveStartCell(path, start);
-
-        currentPath = path;
-        pathIndex = 0;
-
-        state = path.Count == 0
-            ? State.AttackingWall
-            : State.MovingToWall;
-
-        return;
-    }
-
-    RotateTowards(wallPosition);
-
-    wallAttackTimer -= Time.deltaTime;
-
-    if (wallAttackTimer > 0f)
-        return;
-
-    wallAttackTimer = Mathf.Max(0.05f, wallAttackCooldown);
-
-    WallHealth health = wall.instance.GetComponent<WallHealth>();
-
-    if (health == null)
-        health = wall.instance.AddComponent<WallHealth>();
-
-    health.Initialize(definition.maxHealth);
-
-    bool destroyed = health.TakeDamage(wallDamage);
-
-    if (debugLogging)
-    {
-        Debug.Log(
-            $"[EnemyAI] Hit wall for {wallDamage} damage. " +
-            $"Remaining health: {health.CurrentHealth}.",
-            this);
-    }
-
-    Debug.Log(
-    $"[EnemyAI] Wall health: {health.CurrentHealth} / " +
-    $"{definition.maxHealth}, Destroyed: {destroyed}",
-    this);
-
-    if (!destroyed)
-        return;
-
-    GridManager wallGrid = wall.grid;
-    int wallX = wall.x;
-    int wallZ = wall.z;
-
-    objectManager.RemoveObjectAt(wallGrid, wallX, wallZ);
-
-    ClearWallTarget();
-    currentPath = null;
-    pathIndex = 0;
-
-    // Recalculate the route after the wall is removed.
-    FindAndPathToClosestChest();
-}
-
-private void ClearWallTarget()
-{
-    currentWallTarget = null;
-    wallAttackTimer = 0f;
-}
 
         // =========================================================
         // TRY CHEST
@@ -1901,11 +1436,11 @@ private void ClearWallTarget()
             PlacedObjectData hero =
                 FindHighestPriorityHero();
 
-           if (hero != null && hero != CurrentHeroTarget)
-{
-    StartFollowingHero(hero);
-    return;
-}
+            if (hero != null && hero != CurrentHeroTarget)
+            {
+                StartFollowingHero(hero);
+                return;
+            }
 
             transitionRecheckTimer -= Time.deltaTime;
 
@@ -1964,7 +1499,7 @@ private void ClearWallTarget()
                             return;
                         }
                     }
-                   
+
                 }
             }
 
@@ -2005,11 +1540,11 @@ private void ClearWallTarget()
             PlacedObjectData hero =
                 FindHighestPriorityHero();
 
-           if (hero != null && hero != CurrentHeroTarget)
-{
-    StartFollowingHero(hero);
-    return;
-}
+            if (hero != null && hero != CurrentHeroTarget)
+            {
+                StartFollowingHero(hero);
+                return;
+            }
 
             if (!hasGridTransition ||
                 transitionTargetGrid == null)
@@ -2322,61 +1857,61 @@ private void ClearWallTarget()
         // WAITING
         // =========================================================
 
-private void MoveTowardHeroGrid(GridManager heroGrid)
-{
-    if (heroGrid == null)
-    {
-        SetNoPath();
-        return;
-    }
+        private void MoveTowardHeroGrid(GridManager heroGrid)
+        {
+            if (heroGrid == null)
+            {
+                SetNoPath();
+                return;
+            }
 
-    Vector2Int closestCell =
-        FindClosestCellOnGrid(
-            heroGrid,
-            transform.position);
+            Vector2Int closestCell =
+                FindClosestCellOnGrid(
+                    heroGrid,
+                    transform.position);
 
-    GridCellData cell =
-        heroGrid.GetCell(
-            closestCell.x,
-            closestCell.y);
+            GridCellData cell =
+                heroGrid.GetCell(
+                    closestCell.x,
+                    closestCell.y);
 
-    if (cell == null)
-    {
-        SetNoPath();
-        return;
-    }
+            if (cell == null)
+            {
+                SetNoPath();
+                return;
+            }
 
-    Vector3 targetPosition =
-        GetCellSurfacePosition(
-            heroGrid,
-            closestCell);
+            Vector3 targetPosition =
+                GetCellSurfacePosition(
+                    heroGrid,
+                    closestCell);
 
-    Vector3 nextPosition =
-        ComputeSteeredStep(
-            transform.position,
-            targetPosition,
-            moveSpeed * Time.deltaTime,
-            CurrentGrid,
-            heroGrid);
+            Vector3 nextPosition =
+                ComputeSteeredStep(
+                    transform.position,
+                    targetPosition,
+                    moveSpeed * Time.deltaTime,
+                    CurrentGrid,
+                    heroGrid);
 
-    RotateTowards(targetPosition);
+            RotateTowards(targetPosition);
 
-    transform.position = nextPosition;
+            transform.position = nextPosition;
 
-    GridManager currentGrid =
-        FindGridAtWorldPosition(
-            transform.position);
+            GridManager currentGrid =
+                FindGridAtWorldPosition(
+                    transform.position);
 
-    if (currentGrid == heroGrid)
-    {
-        CurrentGrid = heroGrid;
+            if (currentGrid == heroGrid)
+            {
+                CurrentGrid = heroGrid;
 
-        currentPath = null;
-        pathIndex = 0;
+                currentPath = null;
+                pathIndex = 0;
 
-        RecalculateHeroPath();
-    }
-}
+                RecalculateHeroPath();
+            }
+        }
 
 
         private void UpdateWaiting()
@@ -2441,7 +1976,6 @@ private void MoveTowardHeroGrid(GridManager heroGrid)
 
         private void SetNoPath()
         {
-            ClearWallTarget();
             state =
                 State.NoPath;
 

@@ -391,6 +391,7 @@ GameObject:
   - component: {fileID: 6306690080618260714}
   - component: {fileID: 790839823423316259}
   - component: {fileID: 7274478695679179736}
+  - component: {fileID: 3487451748459481051}
   - component: {fileID: -1915311074152506859}
   m_Layer: 0
   m_Name: Hero
@@ -510,8 +511,8 @@ MonoBehaviour:
   targetEnemy: {fileID: 0}
   automaticallyFindEnemy: 1
   enemySearchRange: Infinity
-  attackDamage: 15
-  attackCooldown: 1
+  meleeAttack: {fileID: 0}
+  rangedAttack: {fileID: 0}
   moveSpeed: 3
   maxClimbableElevation: 1
   maxDropElevation: 2
@@ -527,6 +528,21 @@ MonoBehaviour:
   minimumMovementWhileMoving: 0.05
   debugLogging: 1
   drawPath: 1
+--- !u!114 &3487451748459481051
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 9082589025117750643}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00be0c25557620c4984309cc3d4c7bc0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::GridSystem.HeroRangedAttack
+  attackDamage: 10
+  attackRangeInCells: 2.5
+  attackCooldown: 1.5
 --- !u!114 &-1915311074152506859
 MonoBehaviour:
   m_ObjectHideFlags: 0

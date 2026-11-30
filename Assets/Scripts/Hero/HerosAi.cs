@@ -44,11 +44,9 @@ namespace GridSystem
             "Use Infinity to search the whole scene.")]
         public float enemySearchRange = Mathf.Infinity;
 
-        [Header("Melee Attack")]
-[SerializeField] private int attackDamage = 15;
-[SerializeField] private float attackCooldown = 1f;
-
-private float attackTimer = 0f;
+        [Header("Combat")]
+        [SerializeField] private HeroMeleeAttack meleeAttack;
+        [SerializeField] private HeroRangedAttack rangedAttack;
         // =========================================================
         // GRID
         // =========================================================
@@ -214,6 +212,14 @@ private float attackTimer = 0f;
 
         private void Start()
         {
+
+            if (meleeAttack == null)
+                meleeAttack = GetComponent<HeroMeleeAttack>();
+
+            if (rangedAttack == null)
+                rangedAttack = GetComponent<HeroRangedAttack>();
+
+
             lastPosition = transform.position;
 
             autoPivotToFeetOffset = ComputePivotToFeetOffset();
@@ -303,6 +309,8 @@ private float attackTimer = 0f;
                     UpdateNoPath();
                     break;
             }
+
+            UpdateCombatTarget();
         }
 
 
@@ -530,7 +538,7 @@ private float attackTimer = 0f;
                     transform.position,
                     liveEnemyPosition);
 
-            if (distanceToEnemy <= attackDistance)
+            if (distanceToEnemy <= GetEngagementRange())
             {
                 state = State.Attacking;
                 currentPath = null;
@@ -815,6 +823,26 @@ private float attackTimer = 0f;
         }
 
 
+        private float GetEngagementRange()
+        {
+            if (rangedAttack != null)
+                return rangedAttack.AttackRange;
+
+            if (meleeAttack != null)
+                return meleeAttack.AttackRange;
+
+            return attackDistance;
+        }
+
+        private void UpdateCombatTarget()
+        {
+            if (meleeAttack != null)
+                meleeAttack.SetTarget(targetEnemy);
+
+            if (rangedAttack != null)
+                rangedAttack.SetTarget(targetEnemy);
+        }
+
         // =========================================================
         // DIFFERENT GRID
         // =========================================================
@@ -972,7 +1000,7 @@ private float attackTimer = 0f;
                                 transform.position,
                                 targetEnemy.transform.position);
 
-                        if (distance <= attackDistance)
+                        if (distance <= GetEngagementRange())
                         {
                             state = State.Attacking;
                         }
@@ -1127,65 +1155,32 @@ private float attackTimer = 0f;
         // =========================================================
 
         private void UpdateAttacking()
-{
-    if (targetEnemy == null)
-    {
-        state = State.FindingTarget;
-        return;
-    }
+        {
+            if (targetEnemy == null)
+            {
+                state = State.FindingTarget;
+                return;
+            }
 
-    // Always use the enemy's LIVE position.
-    Vector3 enemyPosition =
-        targetEnemy.transform.position;
+            Vector3 enemyPosition =
+                targetEnemy.transform.position;
 
-    float distance =
-        Vector3.Distance(
-            transform.position,
-            enemyPosition);
+            float distance = Vector3.Distance(
+                transform.position,
+                enemyPosition
+            );
 
-    // Enemy moved outside melee range.
-    if (distance > attackDistance)
-    {
-        state = State.Moving;
+            if (distance > GetEngagementRange())
+            {
+                state = State.Moving;
+                RecalculatePath();
+                return;
+            }
 
-        RecalculatePath();
-
-        return;
-    }
-
-    // Face the enemy while attacking.
-    RotateTowards(enemyPosition);
-
-    // Attack cooldown.
-    attackTimer -= Time.deltaTime;
-
-    if (attackTimer > 0f)
-        return;
-
-    // Reset cooldown.
-    attackTimer = attackCooldown;
-
-    // Get the EnemyHealth component.
-    EnemyHealth enemyHealth =
-        targetEnemy.GetComponent<EnemyHealth>();
-
-    if (enemyHealth == null)
-    {
-        Debug.LogWarning(
-            $"[HeroAI] Enemy '{targetEnemy.name}' has no EnemyHealth component.",
-            targetEnemy);
-
-        return;
-    }
-
-    // Deal melee damage.
-    enemyHealth.TakeDamage(attackDamage);
-
-    Debug.Log(
-        $"[HeroAI] '{name}' attacked '{targetEnemy.name}' " +
-        $"for {attackDamage} damage.",
-        this);
-}
+            // Combat scripts handle the actual attacks.
+            // HeroAI only maintains position and rotation.
+            RotateTowards(enemyPosition);
+        }
 
 
         // =========================================================
@@ -1579,8 +1574,8 @@ private float attackTimer = 0f;
 
 
                 Gizmos.DrawWireSphere(
-                    targetEnemy.transform.position,
-                    attackDistance);
+     targetEnemy.transform.position,
+     GetEngagementRange());
             }
         }
     }
